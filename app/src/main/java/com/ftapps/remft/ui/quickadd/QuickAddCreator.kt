@@ -35,11 +35,12 @@ class QuickAddCreator(
             return TaskDraft(title = parsed.title.trim(), status = TaskStatus.Inbox.db, priority = parsed.priority)
         }
         val due = (parsed.dueAt ?: fallbackDue)?.atZone(repository.zone)?.toInstant()
+        val now = repository.now()
         return TaskDraft(
             title = parsed.title.trim(),
             priority = parsed.priority ?: TaskPriority.Medium.db,
             dueAt = due,
-            remindAt = TaskDefaults.autoReminderFor(due, repository.now()),
+            remindAt = if (parsed.repeat != null) due?.takeIf { it.isAfter(now) } else TaskDefaults.autoReminderFor(due, now),
             isUrgent = true,
         )
     }

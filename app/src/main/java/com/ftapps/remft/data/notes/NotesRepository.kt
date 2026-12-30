@@ -5,6 +5,7 @@ import com.ftapps.remft.data.alarm.AppLogs
 import com.ftapps.remft.data.bin.BinMapping
 import com.ftapps.remft.data.bin.BinMapping.toBin
 import com.ftapps.remft.data.db.DatabaseHolder
+import com.ftapps.remft.data.db.RemftDatabase
 import com.ftapps.remft.data.db.entity.FileRowEntity
 import com.ftapps.remft.data.db.entity.NoteEntity
 import com.ftapps.remft.data.prefs.SettingsStore
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -35,6 +37,8 @@ data class NotePatch(
     val isArchived: Boolean? = null,
 )
 
+data class StoredNote(val note: NoteEntity?, val generation: Int)
+
 class NotesRepository(
     private val holder: DatabaseHolder,
     private val workspaceId: suspend () -> String,
@@ -46,11 +50,19 @@ class NotesRepository(
     private val dao: NotesDao get() = holder.db.notesDao()
     private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    val generation: Int get() = holder.generation
+
+    private fun database(from: Int?): RemftDatabase = if (from == null) holder.db else holder.dbOf(from)
+
+    fun beforeRestore(save: suspend () -> Unit): AutoCloseable = holder.beforeRestore(save)
+
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observeList(): Flow<List<NoteEntity>> =
         holder.watch { db -> flow { emit(workspaceId()) }.flatMapLatest { db.notesDao().observeAll(it) } }.flowOn(Dispatchers.IO)
 
-    fun observe(id: String): Flow<NoteEntity?> = holder.watch { it.notesDao().observe(id) }.flowOn(Dispatchers.IO)
+    fun observe(id: String): Flow<StoredNote> = holder.watch { db ->
+        db.notesDao().observe(id).mapNotNull { note -> holder.generationOf(db)?.let { StoredNote(note, it) } }
+    }.flowOn(Dispatchers.IO)
 
     suspend fun get(id: String): NoteEntity? = withContext(Dispatchers.IO) { dao.get(id) }
 
@@ -58,7 +70,12 @@ class NotesRepository(
 
     fun titleFor(raw: String): String = NoteText.savedTitle(raw, untitled())
 
-    suspend fun create(title: String, markdown: String?, isPinned: Boolean = false): String = withContext(Dispatchers.IO) {
+    suspend fun create(
+        title: String,
+        markdown: String?,
+        isPinned: Boolean = false,
+        from: Int? = null,
+    ): String = withContext(Dispatchers.IO) {
         val id = Ulid.next(now().toEpochMilli())
         val saved = titleFor(title)
         val plain = NoteText.plainTextFromMarkdown(markdown)
@@ -76,12 +93,15 @@ class NotesRepository(
             createdAt = at,
             updatedAt = at,
         )
-        holder.db.withTransaction { dao.insert(note) }
+        val db = database(from)
+        db.withTransaction { db.notesDao().insert(note) }
         id
     }
 
-    suspend fun update(id: String, patch: NotePatch): Boolean = withContext(Dispatchers.IO) {
-        holder.db.withTransaction {
+    suspend fun update(id: String, patch: NotePatch, from: Int? = null): Boolean = withContext(Dispatchers.IO) {
+        val db = database(from)
+        db.withTransaction {
+            val dao = db.notesDao()
             val current = dao.get(id) ?: return@withTransaction false
             var next = current.copy(updatedAt = stamp())
             if (patch.title != null) {
@@ -99,8 +119,8 @@ class NotesRepository(
         }
     }
 
-    suspend fun save(id: String, title: String, markdown: String): Boolean =
-        update(id, NotePatch(title = title, markdown = markdown, replaceMarkdown = true))
+    suspend fun save(id: String, title: String, markdown: String, from: Int? = null): Boolean =
+        update(id, NotePatch(title = title, markdown = markdown, replaceMarkdown = true), from)
 
     suspend fun setPinned(id: String, pinned: Boolean) = update(id, NotePatch(isPinned = pinned))
 

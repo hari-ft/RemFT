@@ -1,5 +1,6 @@
 package com.ftapps.remft.ui.notes
 
+import android.database.sqlite.SQLiteDatabase
 import android.os.Looper
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -17,10 +18,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
+import java.time.Duration
 
 @RunWith(AndroidJUnit4::class)
 class NoteEditorViewModelTest {
@@ -51,6 +55,27 @@ class NoteEditorViewModelTest {
         idleUntil { viewModel.load == LoadState.Ready }
         Thread.sleep(5)
         return viewModel
+    }
+
+    private fun openedIn(store: ViewModelStore, id: String): NoteEditorViewModel {
+        val viewModel = ViewModelProvider.create(store, viewModelFactory { initializer { open(id) } })[NoteEditorViewModel::class]
+        idleUntil { viewModel.load == LoadState.Ready }
+        return viewModel
+    }
+
+    private fun markdownOf(id: String) = runBlocking { env.repository.get(id)?.contentMarkdown }
+
+    private fun restoreDatabase(change: (SQLiteDatabase) -> Unit) {
+        env.holder.detachForRestore()?.close()
+        SQLiteDatabase.openDatabase(env.holder.file.path, null, SQLiteDatabase.OPEN_READWRITE).use(change)
+        env.holder.reopenAfterRestore()
+    }
+
+    private fun restoreNote(id: String, markdown: String) = restoreDatabase { db ->
+        db.execSQL(
+            "UPDATE notes SET content_markdown = ?, updated_at = '2026-01-01T00:00:00.000Z' WHERE id = ?",
+            arrayOf<Any>(markdown, id),
+        )
     }
 
     @Test
@@ -137,5 +162,86 @@ class NoteEditorViewModelTest {
         val all = notes()
         assertEquals(1, all.size)
         assertEquals("second", all[0].contentMarkdown)
+    }
+
+    @Test
+    fun typingFromBeforeARestoreIsNeverSavedOverTheRestoredNote() {
+        val id = runBlocking { env.repository.create("Plan", "old") }
+        val store = ViewModelStore()
+        val viewModel = openedIn(store, id)
+        viewModel.onSourceChange(TextFieldValue("typed before the restore"))
+        restoreNote(id, "restored")
+        runBlocking { viewModel.save() }
+        assertEquals("restored", markdownOf(id))
+        store.clear()
+        Thread.sleep(300)
+        assertEquals("restored", markdownOf(id))
+    }
+
+    @Test
+    fun leavingTheEditorAfterARestoreKeepsTheRestoredNote() {
+        val id = runBlocking { env.repository.create("Plan", "old") }
+        val store = ViewModelStore()
+        val viewModel = openedIn(store, id)
+        viewModel.onSourceChange(TextFieldValue("typed before the restore"))
+        restoreNote(id, "restored")
+        store.clear()
+        Thread.sleep(300)
+        assertEquals("restored", markdownOf(id))
+    }
+
+    @Test
+    fun theEditorShowsTheRestoredTextAndSavesWhatIsTypedAfterwards() {
+        val id = runBlocking { env.repository.create("Plan", "old") }
+        val viewModel = opened(id)
+        viewModel.onSourceChange(TextFieldValue("typed before the restore"))
+        restoreNote(id, "restored")
+        assertEquals("restored", markdownOf(id))
+        idleUntil { viewModel.source.text == "restored" }
+        assertFalse(viewModel.dirty)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+        Thread.sleep(300)
+        assertEquals("restored", markdownOf(id))
+        viewModel.onSourceChange(TextFieldValue("typed after the restore"))
+        runBlocking { viewModel.save() }
+        assertEquals("typed after the restore", markdownOf(id))
+    }
+
+    @Test
+    fun aNewNoteTypedBeforeARestoreIsNotCreatedInTheRestoredDatabase() {
+        val viewModel = open(null)
+        viewModel.onSourceChange(TextFieldValue("typed before the restore"))
+        restoreDatabase { }
+        runBlocking { viewModel.save() }
+        assertTrue(notes().isEmpty())
+        assertTrue(viewModel.closed)
+    }
+
+    @Test
+    fun aNoteStillBeingCreatedDuringTheSwapIsNotCreatedInTheRestoredDatabase() {
+        val gate = CompletableDeferred<String>()
+        val slow = NotesRepository(env.holder, { gate.await() }, env.settings, env.attachments, { "Untitled" })
+        val viewModel = open(null, slow)
+        viewModel.onSourceChange(TextFieldValue("typed before the restore"))
+        viewModel.flush()
+        shadowOf(Looper.getMainLooper()).idle()
+        restoreDatabase { }
+        gate.complete(NotesTestEnvironment.WORKSPACE)
+        idleUntil { viewModel.closed }
+        assertTrue(notes().isEmpty())
+    }
+
+    @Test
+    fun openTypingIsStoredInTheOldDatabaseBeforeTheRestoreReplacesIt() {
+        val id = runBlocking { env.repository.create("Plan", "old") }
+        val viewModel = opened(id)
+        viewModel.onSourceChange(TextFieldValue("typed before the restore"))
+        val fresh = open(null)
+        fresh.onSourceChange(TextFieldValue("new note"))
+        runBlocking { env.holder.saveOpenWork() }
+        assertEquals(setOf("typed before the restore", "new note"), notes().map { it.contentMarkdown }.toSet())
+        restoreNote(id, "restored")
+        runBlocking { viewModel.save() }
+        assertEquals("restored", markdownOf(id))
     }
 }

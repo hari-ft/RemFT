@@ -2,7 +2,7 @@ package com.ftapps.remft.data.onedrive
 
 import com.ftapps.remft.data.backup.AndroidBackupLog
 import com.ftapps.remft.data.db.DatabaseRestoring
-import com.ftapps.remft.data.mirror.FileMirror
+import com.ftapps.remft.data.mirror.BackupMirror
 import com.ftapps.remft.data.mirror.MirrorCatchUp
 import com.ftapps.remft.data.prefs.SettingsStore
 import com.ftapps.remft.domain.backup.BackupLog
@@ -35,7 +35,7 @@ sealed interface MirrorSyncOutcome {
 class AutoBackupTurn(
     private val store: SettingsStore,
     private val auth: OneDriveAuth,
-    private val mirror: FileMirror,
+    private val mirror: BackupMirror,
     private val runner: (deadline: Instant?) -> AutoBackupRunner,
     private val wake: BackupWake,
     private val locks: () -> WorkLocks,

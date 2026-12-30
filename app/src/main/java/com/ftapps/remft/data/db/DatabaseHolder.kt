@@ -5,6 +5,8 @@ import com.ftapps.remft.data.alarm.AppLogLevel
 import com.ftapps.remft.data.alarm.AppLogs
 import com.ftapps.remft.domain.backup.restore.BackupRestore
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
@@ -12,9 +14,13 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 
 class DatabaseRestoring : IllegalStateException("The database is being replaced by a restore")
+
+class DatabaseReplaced : IllegalStateException("A restore replaced the database this data belongs to")
 
 class DatabaseRecoveryPending : IllegalStateException("An interrupted restore must be finished before the database opens")
 
@@ -23,6 +29,11 @@ class DatabaseHolder(private val context: Context, private val fileOverride: Fil
 
     @Volatile
     private var restoring = false
+    private val openWork = CopyOnWriteArrayList<suspend () -> Unit>()
+
+    @Volatile
+    var generation: Int = 0
+        private set
 
     val file: File get() = fileOverride ?: DatabaseFactory.databaseFile(context)
 
@@ -40,6 +51,34 @@ class DatabaseHolder(private val context: Context, private val fileOverride: Fil
     val isRestoring: Boolean get() = restoring
 
     override fun invoke(): RemftDatabase = db
+
+    fun dbOf(expected: Int): RemftDatabase = synchronized(this) {
+        if (expected != generation) throw DatabaseReplaced()
+        db
+    }
+
+    fun generationOf(database: RemftDatabase): Int? = synchronized(this) { generation.takeIf { current.value === database } }
+
+    fun beforeRestore(save: suspend () -> Unit): AutoCloseable {
+        openWork += save
+        return AutoCloseable { openWork -= save }
+    }
+
+    suspend fun saveOpenWork(limitMs: Long = OPEN_WORK_LIMIT_MS) {
+        if (openWork.isEmpty()) return
+        val finished = withTimeoutOrNull(limitMs) {
+            for (save in openWork) {
+                try {
+                    save()
+                } catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    AppLogs.warn("restore.open_work_failed", e)
+                }
+            }
+            true
+        }
+        if (finished == null) AppLogs.warn("restore.open_work_timeout")
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun <T> watch(query: (RemftDatabase) -> Flow<T>): Flow<T> = flow {
@@ -76,6 +115,7 @@ class DatabaseHolder(private val context: Context, private val fileOverride: Fil
 
     fun detachForRestore(): RemftDatabase? = synchronized(this) {
         restoring = true
+        generation++
         current.value.also { current.value = null }
     }
 
@@ -83,5 +123,9 @@ class DatabaseHolder(private val context: Context, private val fileOverride: Fil
         synchronized(this) {
             restoring = false
         }
+    }
+
+    companion object {
+        const val OPEN_WORK_LIMIT_MS = 2_000L
     }
 }

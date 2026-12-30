@@ -115,6 +115,21 @@ class BinAndViewerScreensTest {
     }
 
     @Test
+    fun theOneDriveCopySettingStartsAtReviewNeededAndCanBeDelete() {
+        show { RecycleBinScreen(onBack = {}) }
+        waitFor { exists("bin-onedrive-copy") }
+        compose.onNodeWithText("Move to reviewneeded").assertIsDisplayed()
+        compose.onNodeWithTag("bin-onedrive-copy").performClick()
+        compose.onNodeWithTag("bin-onedrive-copy-delete").performClick()
+        waitFor { runBlocking { rig.settings.get("remft_onedrive_deleted") } == "delete" }
+        waitFor { !exists("bin-onedrive-copy-delete") }
+        compose.onNodeWithText("Delete from OneDrive").assertIsDisplayed()
+        compose.onNodeWithTag("bin-onedrive-copy").performClick()
+        compose.onNodeWithTag("bin-onedrive-copy-review").performClick()
+        waitFor { runBlocking { rig.settings.get("remft_onedrive_deleted") } == "review" }
+    }
+
+    @Test
     fun viewerShowsPositionSwipesAndDeletes() {
         val first = rig.add("one.png", mime = "image/png")
         val second = rig.add("two.png", mime = "image/png")

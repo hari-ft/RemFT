@@ -16,6 +16,7 @@ object BackupSettings {
         "remft_bin_enabled",
         "remft_bin_auto_delete",
         "remft_bin_days",
+        "remft_onedrive_deleted",
         "remft_auto_backup_schedule",
         "remft_auto_backup_keep_days",
         "remft_home_calendar_visible",

@@ -1,5 +1,6 @@
 package com.ftapps.remft.ui.bin
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.automirrored.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.AutoDelete
 import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Folder
@@ -66,6 +68,7 @@ import com.ftapps.remft.data.db.entity.TrashItemEntity
 import com.ftapps.remft.domain.backup.PathText
 import com.ftapps.remft.domain.backup.bin.BinPayload
 import com.ftapps.remft.domain.backup.bin.BinSettings
+import com.ftapps.remft.domain.settings.DeletedCopy
 import com.ftapps.remft.domain.settings.SettingKeys
 import com.ftapps.remft.domain.text.fill
 import com.ftapps.remft.ui.components.CenteredList
@@ -100,6 +103,7 @@ import java.time.Instant
 import kotlin.math.ceil
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import androidx.compose.ui.res.pluralStringResource
 
@@ -114,6 +118,7 @@ private sealed interface BinDialog {
     data object Empty : BinDialog
     data object TurnOff : BinDialog
     data object Days : BinDialog
+    data object OneDriveCopy : BinDialog
     data class Purge(val item: TrashItemEntity) : BinDialog
 }
 
@@ -171,6 +176,7 @@ private fun BinBody(padding: PaddingValues, snackbar: SnackbarHostState, items: 
             env.settings.flow(SettingKeys.BinDays),
         ) { enabled, auto, days -> BinSettings.of(enabled, auto, days).let { BinPrefs(it.enabled, it.autoDelete, it.days) } }
     }.collectAsState(BinPrefs(enabled = true, autoDelete = true, days = BinSettings.DEFAULT_DAYS))
+    val deletedCopy by remember(env) { env.settings.flow(SettingKeys.DeletedInOneDrive).map { DeletedCopy.parse(it) } }.collectAsState(DeletedCopy.Review)
     var dialog by state::dialog
     val untitled = stringResource(R.string.bin_untitled)
     val restoredText = stringResource(R.string.bin_restored)
@@ -238,6 +244,15 @@ private fun BinBody(padding: PaddingValues, snackbar: SnackbarHostState, items: 
                         )
                     }
                 }
+                SettingDivider()
+                ListItem(
+                    modifier = Modifier.testTag("bin-onedrive-copy").clickable { dialog = BinDialog.OneDriveCopy },
+                    leadingContent = { SettingIcon(Icons.Outlined.Cloud) },
+                    headlineContent = { Text(stringResource(R.string.bin_oneDriveTitle), style = MaterialTheme.typography.titleMedium) },
+                    supportingContent = { Text(stringResource(copyLabel(deletedCopy))) },
+                    trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                )
             }
             Spacer(Modifier.height(Space.x4))
         }
@@ -324,6 +339,10 @@ private fun BinBody(padding: PaddingValues, snackbar: SnackbarHostState, items: 
         BinDialog.Days -> DaysDialog(prefs.days, onDismiss = { dialog = null }) { days ->
             dialog = null
             scope.launch { env.settings.set(SettingKeys.BinDays.name, days.toString()) }
+        }
+        BinDialog.OneDriveCopy -> OneDriveCopyDialog(deletedCopy, onDismiss = { dialog = null }) { copy ->
+            dialog = null
+            scope.launch { env.settings.set(SettingKeys.DeletedInOneDrive.name, copy.id) }
         }
         is BinDialog.Purge -> ConfirmDeleteDialog(
             title = stringResource(R.string.bin_purgeTitle).fill("title" to title(current.item)),
@@ -473,6 +492,54 @@ private fun DaysDialog(current: Int, onDismiss: () -> Unit, onPick: (Int) -> Uni
                         RadioButton(selected = days == current, onClick = null, modifier = Modifier.padding(start = Space.x1))
                         Spacer(Modifier.width(Space.x1))
                         Text(stringResource(R.string.bin_days).fill("n" to days), style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        },
+        confirmButton = { RemftTextButton(stringResource(R.string.common_cancel), onClick = onDismiss) },
+    )
+}
+
+@StringRes
+private fun copyLabel(copy: DeletedCopy): Int = when (copy) {
+    DeletedCopy.Review -> R.string.bin_oneDriveReview
+    DeletedCopy.Delete -> R.string.bin_oneDriveDelete
+}
+
+@StringRes
+private fun copyDetail(copy: DeletedCopy): Int = when (copy) {
+    DeletedCopy.Review -> R.string.bin_oneDriveReviewSub
+    DeletedCopy.Delete -> R.string.bin_oneDriveDeleteSub
+}
+
+@Composable
+private fun OneDriveCopyDialog(current: DeletedCopy, onDismiss: () -> Unit, onPick: (DeletedCopy) -> Unit) {
+    RemftDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.bin_oneDriveTitle),
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Space.x2)) {
+                Text(stringResource(R.string.bin_oneDriveIntro), style = MaterialTheme.typography.bodyMedium)
+                DeletedCopy.entries.forEach { copy ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = Sizes.touchTarget)
+                            .testTag("bin-onedrive-copy-${copy.id}")
+                            .selectable(selected = copy == current, role = Role.RadioButton, onClick = { onPick(copy) }),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Space.x2),
+                    ) {
+                        RadioButton(selected = copy == current, onClick = null, modifier = Modifier.padding(start = Space.x1))
+                        Spacer(Modifier.width(Space.x1))
+                        Column {
+                            Text(stringResource(copyLabel(copy)), style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                stringResource(copyDetail(copy)),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }

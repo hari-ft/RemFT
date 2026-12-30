@@ -35,6 +35,7 @@ sealed interface SyncNowResult {
         val movedToReview: Int = 0,
         val downloaded: Int = 0,
         val failed: Int = 0,
+        val deleted: Int = 0,
     ) : SyncNowResult
     data class StoppedEarly(val uploaded: Int, val remaining: Int) : SyncNowResult
     data object Off : SyncNowResult
@@ -54,7 +55,7 @@ sealed interface SyncNowResult {
             downloadError?.takeIf { it in OneDriveErrors.reconnectCodes || it in clearCodes }?.let { return fromCode(it) }
             clearCodes.firstOrNull { it in run.errors }?.let { return Failed(it) }
             if (run.remaining > 0) return StoppedEarly(run.uploaded, run.remaining)
-            val synced = Synced(run.uploaded, run.moved, run.movedToReview, downloaded, run.failed)
+            val synced = Synced(run.uploaded, run.moved, run.movedToReview, downloaded, run.failed, run.deleted)
             return if (synced == Synced()) UpToDate else synced
         }
     }
@@ -146,6 +147,7 @@ class MirrorSyncNow(
                 "uploaded" to result.uploaded,
                 "moved" to result.moved,
                 "review" to result.movedToReview,
+                "deleted" to result.deleted,
                 "downloaded" to result.downloaded,
                 "failed" to result.failed,
             )

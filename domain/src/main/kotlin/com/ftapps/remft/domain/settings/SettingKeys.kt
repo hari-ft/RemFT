@@ -13,6 +13,7 @@ object SettingKeys {
     val BinEnabled = SettingKey("remft_bin_enabled", "true", true)
     val BinAutoDelete = SettingKey("remft_bin_auto_delete", "true", true)
     val BinDays = SettingKey("remft_bin_days", "30", true)
+    val DeletedInOneDrive = SettingKey("remft_onedrive_deleted", "review", true)
     val AutoBackupSchedule = SettingKey("remft_auto_backup_schedule", null, true)
     val AutoBackupKeepDays = SettingKey("remft_auto_backup_keep_days", "7", true)
     val HomeCalendarVisible = SettingKey("remft_home_calendar_visible", "true", true)
@@ -53,7 +54,7 @@ object SettingKeys {
 
     val all: List<SettingKey> = listOf(
         AlarmSound, ReminderSound, ReminderProfile, SnoozePresets, NotificationPrivacy, DateFormat,
-        NoteSourceStyling, BinEnabled, BinAutoDelete, BinDays, AutoBackupSchedule, AutoBackupKeepDays,
+        NoteSourceStyling, BinEnabled, BinAutoDelete, BinDays, DeletedInOneDrive, AutoBackupSchedule, AutoBackupKeepDays,
         HomeCalendarVisible, TasksSort, InboxSort, NotesSort, FilesSort, NotesViewMode, OnboardingSeen,
         VoiceButtons, VoiceLanguage, VoicePreferOffline,
         LocalWorkspaceId, LastBackupAt, BackupReminderDismissed, OneDriveOn, OneDriveAccount,
@@ -73,6 +74,14 @@ enum class DateFormatId(val id: String) {
 
     companion object {
         fun parse(value: String?): DateFormatId = entries.firstOrNull { it.id == value } ?: System
+    }
+}
+
+enum class DeletedCopy(val id: String) {
+    Review("review"), Delete("delete");
+
+    companion object {
+        fun parse(value: String?): DeletedCopy = entries.firstOrNull { it.id == value } ?: Review
     }
 }
 

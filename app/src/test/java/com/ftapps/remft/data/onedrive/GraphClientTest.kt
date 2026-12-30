@@ -248,8 +248,14 @@ class GraphClientTest {
         assertTrue(form.contains("refresh_token=R1"))
         val again = take()
         assertEquals("Bearer A2", again.getHeader("Authorization"))
-        assertEquals("displayName,mail,userPrincipalName", again.requestUrl!!.queryParameter("\$select"))
+        assertEquals("id,displayName,mail,userPrincipalName", again.requestUrl!!.queryParameter("\$select"))
         assertEquals("R2", rig.storedToken())
+    }
+
+    @Test
+    fun anAccountWithoutANameIsKnownByItsId() = runBlocking {
+        server.enqueue(json(200, """{"id":"U1","displayName":"","mail":null}"""))
+        assertEquals("U1", client().accountName())
     }
 
     @Test
@@ -326,6 +332,24 @@ class GraphClientTest {
         val request = take()
         assertEquals("DELETE", request.method)
         assertEquals("/v1.0/me/drive/items/AUTO1", request.path)
+    }
+
+    @Test
+    fun recyclingDeletesOneItemByItsIdAndAMissingOneIsNotAnError() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(204))
+        assertTrue(client().recycle("I7"))
+        val request = take()
+        assertEquals("DELETE", request.method)
+        assertEquals("/v1.0/me/drive/items/I7", request.path)
+        server.enqueue(json(404, "{}"))
+        assertFalse(client().recycle("I8"))
+        take()
+        try {
+            client().recycle("")
+            fail()
+        } catch (_: IllegalStateException) {
+        }
+        assertEquals(2, server.requestCount)
     }
 
     @Test

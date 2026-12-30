@@ -56,6 +56,7 @@ interface MirrorRemote {
     suspend fun folderAt(path: String): String?
     suspend fun parentOf(itemId: String): String?
     suspend fun moveInto(itemId: String? = null, path: String? = null, folderId: String, name: String): MirrorMove
+    suspend fun recycle(itemId: String): Boolean
     suspend fun download(
         itemId: String?,
         path: String?,
@@ -287,6 +288,14 @@ class GraphClient(
         }
     }
 
+    override suspend fun recycle(itemId: String): Boolean = guard {
+        check(itemId.isNotEmpty()) { "No item to delete" }
+        val res = graph("DELETE", byId(itemId))
+        if (res.code == 404) return@guard false
+        ensureOk(res)
+        true
+    }
+
     override suspend fun download(
         itemId: String?,
         path: String?,
@@ -480,8 +489,8 @@ class GraphClient(
     }
 
     suspend fun accountName(): String? = guard {
-        val json = ensureOk(graph("GET", withQuery("$base/me", mapOf(SELECT to "displayName,mail,userPrincipalName")))).json
-        listOf("mail", "userPrincipalName", "displayName").firstNotNullOfOrNull { key ->
+        val json = ensureOk(graph("GET", withQuery("$base/me", mapOf(SELECT to "id,displayName,mail,userPrincipalName")))).json
+        listOf("mail", "userPrincipalName", "displayName", "id").firstNotNullOfOrNull { key ->
             JsonText.stringOf(json[key])?.takeIf { it.isNotEmpty() }
         }
     }

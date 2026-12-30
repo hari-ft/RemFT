@@ -43,6 +43,7 @@ data class MirrorCatchUp(
     val movedToReview: Int = 0,
     val moved: Int = 0,
     val errors: Set<String> = emptySet(),
+    val deleted: Int = 0,
 )
 
 enum class MirrorPhase { Folders, Moving, Uploading, Checking, Downloading }
@@ -184,12 +185,13 @@ class FileMirror(
             movedToReview = pass.reviewed,
             moved = pass.foldersMoved + pass.filesMoved,
             errors = errors,
+            deleted = pass.recycled,
         )
         fun placedLog() {
             if (pass.foldersMoved > 0 || pass.filesMoved > 0) {
                 log.info("mirror.placed", mapOf("folders" to pass.foldersMoved, "files" to pass.filesMoved))
             }
-            if (pass.reviewed > 0) log.info("mirror.moved_to_review", mapOf("items" to pass.reviewed))
+            goneLog(pass)
         }
         progressState.value = MirrorProgress(MirrorPhase.Folders)
         val layout = io { MirrorLayout.read(sql) }
@@ -383,8 +385,13 @@ class FileMirror(
         } finally {
             pass.flush()
         }
-        if (pass.reviewed > 0) log.info("mirror.moved_to_review", mapOf("items" to pass.reviewed))
+        goneLog(pass)
         pass.reviewed
+    }
+
+    private fun goneLog(pass: MirrorPass) {
+        if (pass.reviewed > 0) log.info("mirror.moved_to_review", mapOf("items" to pass.reviewed))
+        if (pass.recycled > 0) log.info("mirror.deleted_in_onedrive", mapOf("items" to pass.recycled))
     }
 
     suspend fun adoptAccount(account: String, previous: String?) = catchUpLock.withLock {

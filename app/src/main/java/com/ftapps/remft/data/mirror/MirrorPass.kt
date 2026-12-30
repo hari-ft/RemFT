@@ -13,6 +13,7 @@ import com.ftapps.remft.domain.backup.mirror.MirrorPaths
 import com.ftapps.remft.domain.backup.mirror.MirrorPlan
 import com.ftapps.remft.domain.backup.mirror.MirrorRecord
 import com.ftapps.remft.domain.backup.mirror.MirrorState
+import com.ftapps.remft.domain.settings.DeletedCopy
 import com.ftapps.remft.domain.settings.SettingKeys
 import com.ftapps.remft.domain.time.UtcText
 import kotlinx.coroutines.Dispatchers
@@ -38,11 +39,14 @@ class MirrorPass(
     private val ids = HashMap<String, String>()
     private val vacated = LinkedHashSet<String>()
     private var lookups = 0
+    private var recycling = false
     var foldersMoved = 0
         private set
     var filesMoved = 0
         private set
     var reviewed = 0
+        private set
+    var recycled = 0
         private set
     var failed = 0
         private set
@@ -57,6 +61,8 @@ class MirrorPass(
             null
         }
         vacated.addAll(MirrorFolders.decodePaths(store.get(SettingKeys.MirrorBinLeftovers.name)))
+        recycling = DeletedCopy.parse(store.get(SettingKeys.DeletedInOneDrive.name)) == DeletedCopy.Delete &&
+            store.get(SettingKeys.MirrorReviewSweptAt.name) != null
         return placed()
     }
 
@@ -300,8 +306,7 @@ class MirrorPass(
             vacate(st.path)
             f[key] = MirrorFolder(targetId, want, desired)
             save()
-            val shell = toReview(st.itemId, null, MirrorPaths.reviewPath(st.path), folder = true)
-            if (shell != null) reviewed++
+            if (!recycleEmpty(st.itemId, st.path) && toReview(st.itemId, null, MirrorPaths.reviewPath(st.path), folder = true) != null) reviewed++
         } else {
             rebase(st.path, want)
             f[key] = MirrorFolder(targetId, want, desired)
@@ -341,6 +346,23 @@ class MirrorPass(
         }
         f.remove(key)
         save()
+    }
+
+    private suspend fun recycleEmpty(itemId: String, path: String): Boolean {
+        if (!recycling || itemId.isEmpty() || !holdsNothing(itemId, 0) || !remote.recycle(itemId)) return false
+        folders?.let { f ->
+            if (f.entries.removeAll { it.value.itemId == itemId || MirrorPaths.isUnder(it.value.path, path) }) save()
+        }
+        ids.keys.removeAll { MirrorPaths.isUnder(it, path.lowercase()) }
+        vacated.removeAll { MirrorPaths.isUnder(it, path) }
+        recycled++
+        return true
+    }
+
+    private suspend fun holdsNothing(itemId: String, depth: Int): Boolean {
+        if (depth > MAX_TREE_DEPTH) return false
+        val children = remote.childrenOf(itemId) ?: return false
+        return children.all { it.isFolder && holdsNothing(it.id, depth + 1) }
     }
 
     private suspend fun toReview(itemId: String?, path: String?, target: String, folder: Boolean): String? {
@@ -529,6 +551,7 @@ class MirrorPass(
     }
 
     suspend fun review(layout: MirrorLayout, needed: Map<String, String>, rows: Map<String, MirrorRecord>) {
+        if (recycling) goneRows(layout, needed)
         goneFolders(layout, needed, rows)
         goneRows(layout, needed)
         val current = if (sweepOnce(layout, needed)) placeAgain(layout) else needed
@@ -558,7 +581,7 @@ class MirrorPass(
                 val found = top
                 if (found != null) {
                     val id = remote.folderAt(found)
-                    if (id != null && toReview(id, found, MirrorPaths.reviewPath(found), folder = true) != null) reviewed++
+                    if (id != null && !recycleEmpty(id, found) && toReview(id, found, MirrorPaths.reviewPath(found), folder = true) != null) reviewed++
                     ids.keys.removeAll { MirrorPaths.isUnder(it, found.lowercase()) }
                     vacated.removeAll { MirrorPaths.isUnder(it, found) }
                 }
@@ -604,7 +627,7 @@ class MirrorPass(
             if (busy) continue
             stopIfPast()
             attempt("mirror.review_failed") {
-                goneToReview(key)
+                if (recycleEmpty(st.itemId, st.path)) vacate(st.path) else goneToReview(key)
                 true
             }
         }
@@ -614,6 +637,7 @@ class MirrorPass(
         if (!layout.complete) return
         val rows = io { rowsNow() }
         val stale = clock().minus(UPLOAD_STALE)
+        val inUse = needed.keys.mapNotNull { rows[it]?.itemId }.toSet()
         for (row in rows.values) {
             if (needed.containsKey(row.localPath)) continue
             if (row.state == MirrorState.UPLOADING && row.updatedAt?.isAfter(stale) == true) continue
@@ -624,7 +648,10 @@ class MirrorPass(
                 if (itemId != null || byPath != null) {
                     stopIfPast()
                     val ok = attempt("mirror.review_failed") {
-                        if (toReview(itemId, byPath, MirrorPaths.reviewPath(path ?: row.localPath), folder = false) != null) {
+                        if (recycling && itemId != null && itemId !in inUse && remote.recycle(itemId)) {
+                            vacate(path)
+                            recycled++
+                        } else if (toReview(itemId, byPath, MirrorPaths.reviewPath(path ?: row.localPath), folder = false) != null) {
                             vacate(path)
                             reviewed++
                         }

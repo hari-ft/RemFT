@@ -7,6 +7,7 @@ import com.ftapps.remft.data.db.DatabaseHolder
 import com.ftapps.remft.data.mirror.FileMirror
 import com.ftapps.remft.data.mirror.MirrorDownloads
 import com.ftapps.remft.data.mirror.SupportMirrorSql
+import com.ftapps.remft.data.onedrive.AccountCheckedMirror
 import com.ftapps.remft.data.onedrive.AppAuthSignIn
 import com.ftapps.remft.data.onedrive.AutoBackupBuilder
 import com.ftapps.remft.data.onedrive.AutoBackupRunner
@@ -16,6 +17,7 @@ import com.ftapps.remft.data.onedrive.CloudBackups
 import com.ftapps.remft.data.onedrive.GraphClient
 import com.ftapps.remft.data.onedrive.KeystoreTokenCipher
 import com.ftapps.remft.data.onedrive.MirrorSyncNow
+import com.ftapps.remft.data.onedrive.OneDriveAccountCheck
 import com.ftapps.remft.data.onedrive.OneDriveAuth
 import com.ftapps.remft.data.onedrive.OneDriveBackups
 import com.ftapps.remft.data.onedrive.OneDriveRestoredFiles
@@ -84,6 +86,11 @@ object OneDriveModule {
 
     @Provides
     @Singleton
+    fun accountCheck(store: SettingsStore, graph: GraphClient, mirror: FileMirror): OneDriveAccountCheck =
+        OneDriveAccountCheck(store, accountName = { graph.accountName() }, adopt = { mirror.adoptAccount(it, previous = null) })
+
+    @Provides
+    @Singleton
     fun mirrorDownloads(mirror: FileMirror, auth: OneDriveAuth, store: SettingsStore, locks: WorkLocks): MirrorDownloads =
         MirrorDownloads(mirror, auth, store, { locks }, CoroutineScope(SupervisorJob() + Dispatchers.Default))
 
@@ -98,33 +105,37 @@ object OneDriveModule {
         store: SettingsStore,
         auth: OneDriveAuth,
         graph: GraphClient,
-        mirror: FileMirror,
+        fileMirror: FileMirror,
+        account: OneDriveAccountCheck,
         backup: BackupService,
         paths: BackupPaths,
         wake: BackupWake,
         locks: WorkLocks,
         holder: DatabaseHolder,
-    ): AutoBackupTurn = AutoBackupTurn(
-        store = store,
-        auth = auth,
-        mirror = mirror,
-        runner = { deadline ->
-            AutoBackupRunner(
-                store = store,
-                destination = graph,
-                builder = AutoBackupBuilder { out, now, listOnly -> backup.buildTo(out, now, listOnly) },
-                scratch = AutoBackupTurn.scratch(paths.cacheDir),
-                mirror = mirror,
-                dataSize = { backup.dataSize() },
-                onSuccess = { backup.recordShared(it) },
-                catchUpDeadline = deadline,
-                stopRequested = { locks.isHeld(WorkLockNames.RESTORE) },
-            )
-        },
-        wake = wake,
-        locks = { locks },
-        restoring = { holder.isRestoring },
-    )
+    ): AutoBackupTurn {
+        val mirror = AccountCheckedMirror(account, fileMirror)
+        return AutoBackupTurn(
+            store = store,
+            auth = auth,
+            mirror = mirror,
+            runner = { deadline ->
+                AutoBackupRunner(
+                    store = store,
+                    destination = graph,
+                    builder = AutoBackupBuilder { out, now, listOnly -> backup.buildTo(out, now, listOnly) },
+                    scratch = AutoBackupTurn.scratch(paths.cacheDir),
+                    mirror = mirror,
+                    dataSize = { backup.dataSize() },
+                    onSuccess = { backup.recordShared(it) },
+                    catchUpDeadline = deadline,
+                    stopRequested = { locks.isHeld(WorkLockNames.RESTORE) },
+                )
+            },
+            wake = wake,
+            locks = { locks },
+            restoring = { holder.isRestoring },
+        )
+    }
 
     @Provides
     @Singleton

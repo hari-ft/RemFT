@@ -10,6 +10,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ftapps.remft.data.alarm.AppLogs
+import com.ftapps.remft.data.db.DatabaseReplaced
 import com.ftapps.remft.data.db.entity.NoteEntity
 import com.ftapps.remft.data.notes.ExternalDocumentStore
 import com.ftapps.remft.data.notes.ExternalOpenResult
@@ -98,7 +99,10 @@ class NoteEditorViewModel @Inject constructor(
     @Volatile private var persisted: Draft? = if (initialId == null) Draft("", "") else null
     private val writeLock = Mutex()
 
+    @Volatile private var generation = repository.generation
+
     init {
+        if (!isExternal) addCloseable(repository.beforeRestore { storeTyping() })
         if (isExternal) {
             val session = external.session.value
             if (session == null) {
@@ -110,18 +114,20 @@ class NoteEditorViewModel @Inject constructor(
             }
         } else if (initialId != null) {
             viewModelScope.launch {
-                repository.observe(initialId).collect { note -> onStored(note) }
+                repository.observe(initialId).collect { stored -> onStored(stored.note, stored.generation) }
             }
         }
     }
 
-    private fun onStored(note: NoteEntity?) {
+    private fun onStored(note: NoteEntity?, from: Int) {
         if (deleted) return
+        val replaced = from != generation
+        if (replaced) leaveReplacedDatabase(from)
         if (note == null) {
             if (load == LoadState.Loading || !dirty) load = LoadState.NotFound
             return
         }
-        val first = load == LoadState.Loading
+        val first = replaced || load == LoadState.Loading
         isPinned = note.isPinned
         isArchived = note.isArchived
         if (first || (!dirty && !saving && note.updatedAt != updatedAt)) {
@@ -136,6 +142,14 @@ class NoteEditorViewModel @Inject constructor(
         }
         updatedAt = note.updatedAt
         load = LoadState.Ready
+    }
+
+    private fun leaveReplacedDatabase(next: Int) {
+        if (dirty && Draft(title.text, source.text) != persisted) AppLogs.warn(TYPING_DROPPED)
+        dirty = false
+        saveState = SaveState.Idle
+        persisted = null
+        generation = next
     }
 
     fun onTitleChange(value: TextFieldValue) {
@@ -231,10 +245,11 @@ class NoteEditorViewModel @Inject constructor(
 
     private suspend fun saveOnce() {
         val draft = Draft(title.text, source.text)
+        val from = generation
         dirty = false
         saveState = SaveState.Saving
         try {
-            val id = repository.outliving { write(draft, createWhenUnchanged = true) }
+            val id = repository.outliving { write(draft, from, createWhenUnchanged = true) }
             if (id != null && id != noteId) {
                 noteId = id
                 savedState[KEY_ID] = id
@@ -242,24 +257,47 @@ class NoteEditorViewModel @Inject constructor(
             saveState = SaveState.Saved
         } catch (e: CancellationException) {
             throw e
+        } catch (_: DatabaseReplaced) {
+            onTypingDropped(from)
         } catch (e: Exception) {
             AppLogs.warn("notes.save_failed", e)
+            if (from != generation) return
             dirty = true
             saveState = SaveState.Failed
         }
     }
 
-    private suspend fun write(draft: Draft, createWhenUnchanged: Boolean, whenDeleted: Boolean = false): String? = writeLock.withLock {
+    private fun onTypingDropped(from: Int) {
+        AppLogs.warn(TYPING_DROPPED)
+        if (from != generation) return
+        dirty = false
+        saveState = SaveState.Idle
+        if (initialId == null) closed = true
+    }
+
+    private suspend fun storeTyping() {
+        if (deleted || persisted == null) return
+        val from = generation
+        val draft = Draft(title.text, source.text)
+        repository.outliving { write(draft, from, createWhenUnchanged = false) }
+    }
+
+    private suspend fun write(
+        draft: Draft,
+        from: Int,
+        createWhenUnchanged: Boolean,
+        whenDeleted: Boolean = false,
+    ): String? = writeLock.withLock {
         val id = storedId
         if (deleted && !whenDeleted) return@withLock id
         if (persisted == null) return@withLock id
         if (draft == persisted && (id != null || !createWhenUnchanged)) return@withLock id
         if (id == null) {
-            storedId = repository.create(draft.title, draft.markdown)
+            storedId = repository.create(draft.title, draft.markdown, from = from)
         } else {
-            repository.save(id, draft.title, draft.markdown)
+            repository.save(id, draft.title, draft.markdown, from)
         }
-        persisted = draft
+        if (from == generation) persisted = draft
         storedId
     }
 
@@ -294,10 +332,11 @@ class NoteEditorViewModel @Inject constructor(
     fun delete(message: String) {
         debounce?.cancel()
         val draft = Draft(title.text, source.text)
+        val from = generation
         deleted = true
         dirty = false
         viewModelScope.launch {
-            val id = runCatching { repository.outliving { write(draft, createWhenUnchanged = false, whenDeleted = true) } }.getOrElse { storedId }
+            val id = runCatching { repository.outliving { write(draft, from, createWhenUnchanged = false, whenDeleted = true) } }.getOrElse { storedId }
             if (id != null) tasks.undo.post(id, message) { repository.delete(id) }
             closed = true
         }
@@ -372,7 +411,14 @@ class NoteEditorViewModel @Inject constructor(
     override fun onCleared() {
         if (isExternal || deleted || persisted == null) return
         val draft = Draft(title.text, source.text)
-        repository.detached { write(draft, createWhenUnchanged = false) }
+        val from = generation
+        repository.detached {
+            try {
+                write(draft, from, createWhenUnchanged = false)
+            } catch (_: DatabaseReplaced) {
+                AppLogs.warn(TYPING_DROPPED)
+            }
+        }
     }
 
     private data class Draft(val title: String, val markdown: String)
@@ -380,6 +426,7 @@ class NoteEditorViewModel @Inject constructor(
     companion object {
         const val AUTOSAVE_MS = 1_500L
         const val KEY_ID = "id"
+        private const val TYPING_DROPPED = "notes.typing_dropped_by_restore"
     }
 }
 

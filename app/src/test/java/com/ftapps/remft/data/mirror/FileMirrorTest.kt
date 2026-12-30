@@ -478,6 +478,14 @@ class FakeRemote : MirrorRemote {
         return MirrorMove.Moved
     }
 
+    override suspend fun recycle(itemId: String): Boolean {
+        if (itemId in failMoves) throw OneDriveException(OneDriveErrors.ERROR)
+        val path = items[itemId]?.path ?: return false
+        deletes.add(path)
+        items.entries.removeAll { it.key == itemId || it.value.path.lowercase().startsWith(path.lowercase() + "/") }
+        return true
+    }
+
     override suspend fun download(
         itemId: String?,
         path: String?,

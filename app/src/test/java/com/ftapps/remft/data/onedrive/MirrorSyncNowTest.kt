@@ -191,6 +191,7 @@ class MirrorSyncNowTest {
         val result = SyncNowResult.of(MirrorCatchUp(uploaded = 3, failed = 1, moved = 2))
         assertEquals(SyncNowResult.Synced(uploaded = 3, moved = 2, failed = 1), result)
         assertEquals("Synced: 3 uploaded, 2 moved, 1 failed", SyncNowText.message(resources, result))
+        assertEquals("Synced: 2 deleted from OneDrive", SyncNowText.message(resources, SyncNowResult.of(MirrorCatchUp(deleted = 2))))
         val stopped = SyncNowResult.of(MirrorCatchUp(uploaded = 1, remaining = 4))
         assertEquals(SyncNowResult.StoppedEarly(1, 4), stopped)
         assertTrue(SyncNowText.message(resources, stopped).startsWith("Stopped early, 4 left"))

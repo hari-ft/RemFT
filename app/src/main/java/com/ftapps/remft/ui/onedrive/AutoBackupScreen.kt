@@ -106,6 +106,7 @@ data class AutoBackupUi(
     val syncing: Boolean = false,
     val progress: MirrorProgress? = null,
     val lastSynced: Instant? = null,
+    val deletesInOneDrive: Boolean = false,
 )
 
 class AutoBackupActions(
@@ -130,6 +131,7 @@ fun AutoBackupScreen(onBack: () -> Unit, viewModel: AutoBackupViewModel = hiltVi
     val syncing by viewModel.syncing.collectAsStateWithLifecycle()
     val syncProgress by viewModel.syncProgress.collectAsStateWithLifecycle()
     val lastSynced by viewModel.lastSynced.collectAsStateWithLifecycle()
+    val deletesInOneDrive by viewModel.deletesInOneDrive.collectAsStateWithLifecycle()
     val resources = LocalResources.current
     val snackbars = remember { SnackbarHostState() }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -156,7 +158,7 @@ fun AutoBackupScreen(onBack: () -> Unit, viewModel: AutoBackupViewModel = hiltVi
     }
     Box(Modifier.fillMaxSize()) {
         AutoBackupContent(
-            ui = AutoBackupUi(snapshot, counts, downloads, busy, dateFormat, syncing, syncProgress, lastSynced),
+            ui = AutoBackupUi(snapshot, counts, downloads, busy, dateFormat, syncing, syncProgress, lastSynced, deletesInOneDrive),
             onBack = onBack,
             actions = AutoBackupActions(
                 onConnect = { connect() },
@@ -462,7 +464,7 @@ private fun MirrorStatusCard(ui: AutoBackupUi, actions: AutoBackupActions) {
                     )
                     Spacer(Modifier.height(Space.x1))
                     Text(
-                        stringResource(R.string.mirror_reviewNeeded),
+                        stringResource(if (ui.deletesInOneDrive) R.string.mirror_deletedInOneDrive else R.string.mirror_reviewNeeded),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.testTag("auto-backup-mirror-review"),

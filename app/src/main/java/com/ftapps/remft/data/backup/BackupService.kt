@@ -191,6 +191,7 @@ class BackupService(
             onStage(RestoreStage.Tasks)
             log.info("backup.restore_started", mapOf("files" to backup.manifest.fileCount, "oldApp" to (backup.oldApp != null)))
             hold = locks().beginRestore(restoreLockWait)
+            holder.saveOpenWork()
             if (!closeDatabase()) {
                 log.warn("backup.restore_db_close_timeout")
                 throw RestoreDatabaseInUse()

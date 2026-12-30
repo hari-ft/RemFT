@@ -696,6 +696,12 @@
     <string name="bin_autoDeleteOff">Items stay until you empty the bin</string>
     <string name="bin_daysTitle">Delete after</string>
     <string name="bin_days">{n} days</string>
+    <string name="bin_oneDriveTitle">OneDrive copy of deleted files</string>
+    <string name="bin_oneDriveIntro">What happens to the copy in OneDrive when something is deleted for good:</string>
+    <string name="bin_oneDriveReview">Move to reviewneeded</string>
+    <string name="bin_oneDriveReviewSub">Stays in Apps › RemFT › Files › reviewneeded until you delete it yourself</string>
+    <string name="bin_oneDriveDelete">Delete from OneDrive</string>
+    <string name="bin_oneDriveDeleteSub">Goes to OneDrive’s own recycle bin and follows OneDrive’s rules. An older automatic backup may then not be able to bring the file back.</string>
     <string name="bin_empty">Empty bin</string>
     <string name="bin_emptyTitle">Empty the recycle bin?</string>
     <string name="bin_turnOff">Turn off</string>
@@ -806,7 +812,8 @@
     <string name="mirror_fetchNeedsOneDrive">This file will be available after you connect OneDrive (Settings › Automatic backup).</string>
     <string name="mirror_fetchOffline">This file is in OneDrive — connect to the internet to open it.</string>
     <string name="mirror_fetchFailed">This file could not be downloaded from OneDrive. Try again later.</string>
-    <string name="mirror_reviewNeeded">Files you delete for good are moved in OneDrive to Apps › RemFT › Files › reviewneeded. The app never deletes them — look through that folder and delete what you no longer need.</string>
+    <string name="mirror_reviewNeeded">Files and folders you delete for good are moved to Apps › RemFT › Files › reviewneeded, with their folders kept. So is anything a restore no longer needs. The app never deletes them there — look through that folder and delete what you no longer need. To change this, open Settings › Recycle bin.</string>
+    <string name="mirror_deletedInOneDrive">Files and folders you delete for good go to OneDrive’s own recycle bin and follow OneDrive’s rules. Anything a restore no longer needs still goes to Apps › RemFT › Files › reviewneeded. To change this, open Settings › Recycle bin.</string>
     <string name="app_shortcut_new_task_short">New task</string>
     <string name="app_shortcut_new_task_long">Add a new task</string>
     <string name="app_shortcut_today_short">Today</string>
@@ -943,7 +950,7 @@
     <string name="onedrivename_itemId">OneDrive item id: {id}</string>
     <string name="onedrivename_notYet">Not in OneDrive yet</string>
     <string name="onedrivename_off">OneDrive is off</string>
-    <string name="mirrorsync_layout">OneDrive follows the app: renaming or moving a file or folder in RemFT renames or moves it in Apps › RemFT › Files too. What you put in the recycle bin moves to Files › Recycle bin with its folders kept, and moves back when you restore it. Folders you delete for good, and files or folders a restore no longer needs, also go to reviewneeded, with their folders kept.</string>
+    <string name="mirrorsync_layout">OneDrive follows the app: renaming or moving a file or folder in RemFT renames or moves it in Apps › RemFT › Files too. What you put in the recycle bin moves to Files › Recycle bin with its folders kept, and moves back when you restore it.</string>
     <string name="mirrorsync_missingExpected">Missing in OneDrive. It belongs at: {path}</string>
     <plurals name="uigap_folderWithSubfoldersDeleted">
         <item quantity="one">The folder and its %d empty subfolder are deleted. This cannot be undone.</item>
@@ -1023,6 +1030,7 @@
     <string name="syncnow_partUploaded">{n} uploaded</string>
     <string name="syncnow_partMoved">{n} moved</string>
     <string name="syncnow_partReview">{n} moved to reviewneeded</string>
+    <string name="syncnow_partDeleted">{n} deleted from OneDrive</string>
     <string name="syncnow_partDownloaded">{n} downloaded</string>
     <string name="syncnow_partFailed">{n} failed</string>
     <string name="syncnow_stopped">Stopped early, {n} left to upload — syncing will continue on its own</string>

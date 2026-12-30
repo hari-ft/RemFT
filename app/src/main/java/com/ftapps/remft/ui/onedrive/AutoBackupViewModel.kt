@@ -13,8 +13,8 @@ import com.ftapps.remft.data.onedrive.AutoBackupHealth
 import com.ftapps.remft.data.onedrive.AutoBackupOutcome
 import com.ftapps.remft.data.onedrive.AutoBackupSnapshot
 import com.ftapps.remft.data.onedrive.AutoBackupTurn
-import com.ftapps.remft.data.onedrive.GraphClient
 import com.ftapps.remft.data.onedrive.MirrorSyncNow
+import com.ftapps.remft.data.onedrive.OneDriveAccountCheck
 import com.ftapps.remft.data.onedrive.OneDriveAuth
 import com.ftapps.remft.data.onedrive.OneDriveConfig
 import com.ftapps.remft.data.onedrive.OneDriveErrors
@@ -27,6 +27,7 @@ import com.ftapps.remft.domain.backup.auto.BackupSchedule
 import com.ftapps.remft.domain.backup.auto.DestinationStatus
 import com.ftapps.remft.domain.backup.auto.PauseRule
 import com.ftapps.remft.domain.settings.DateFormatId
+import com.ftapps.remft.domain.settings.DeletedCopy
 import com.ftapps.remft.domain.settings.SettingKeys
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -55,7 +56,7 @@ sealed interface AutoBackupMessage {
 class AutoBackupViewModel @Inject constructor(
     private val store: SettingsStore,
     private val auth: OneDriveAuth,
-    private val graph: GraphClient,
+    private val account: OneDriveAccountCheck,
     private val signIn: OneDriveSignIn,
     private val turn: AutoBackupTurn,
     private val mirror: FileMirror,
@@ -69,6 +70,10 @@ class AutoBackupViewModel @Inject constructor(
     val dateFormat: StateFlow<DateFormatId> = store.flow(SettingKeys.DateFormat)
         .map { DateFormatId.parse(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DateFormatId.System)
+
+    val deletesInOneDrive: StateFlow<Boolean> = store.flow(SettingKeys.DeletedInOneDrive)
+        .map { DeletedCopy.parse(it) == DeletedCopy.Delete }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     val downloadState: StateFlow<MirrorDownloadState> = downloads.state
 
@@ -135,19 +140,13 @@ class AutoBackupViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val grant = signIn.complete(data) ?: return@launch
-                auth.connect(grant)
-                val previous = store.get(SettingKeys.OneDriveAccount.name)
+                account.signIn { auth.connect(grant) }
                 try {
-                    graph.accountName()?.let { account ->
-                        store.set(SettingKeys.OneDriveAccount.name, account)
-                        mirror.adoptAccount(account, previous)
-                    }
-                } catch (e: OneDriveException) {
-                    AndroidBackupLog.warn("autobackup.onedrive_account_failed", fields = mapOf("code" to e.code))
+                    account.confirm()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    AndroidBackupLog.warn("mirror.account_adopt_failed", e)
+                    AndroidBackupLog.warn("mirror.waits_for_account", e)
                 }
                 store.set(SettingKeys.OneDriveOn.name, OneDriveAuth.TRUE)
                 store.remove(DestinationStatus.key(OneDriveConfig.DESTINATION_ID))
@@ -191,7 +190,7 @@ class AutoBackupViewModel @Inject constructor(
                     AndroidBackupLog.warn("autobackup.onedrive_disconnect_failed", e)
                 }
                 store.remove(SettingKeys.OneDriveOn.name)
-                store.remove(SettingKeys.OneDriveAccount.name)
+                account.forget()
                 store.remove(DestinationStatus.key(OneDriveConfig.DESTINATION_ID))
                 AndroidBackupLog.info("onedrive.disconnected")
                 triggers.afterSettingsChanged()

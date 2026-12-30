@@ -15,6 +15,7 @@ object SyncNowText {
                 R.string.syncnow_partUploaded to result.uploaded,
                 R.string.syncnow_partMoved to result.moved,
                 R.string.syncnow_partReview to result.movedToReview,
+                R.string.syncnow_partDeleted to result.deleted,
                 R.string.syncnow_partDownloaded to result.downloaded,
                 R.string.syncnow_partFailed to result.failed,
             ).filter { it.second > 0 }.joinToString(", ") { (id, n) -> resources.getString(id).fill("n" to n) }

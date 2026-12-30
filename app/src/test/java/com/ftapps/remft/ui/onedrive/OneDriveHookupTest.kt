@@ -19,10 +19,12 @@ import com.ftapps.remft.data.mirror.FakeRemote
 import com.ftapps.remft.data.mirror.FileMirror
 import com.ftapps.remft.data.mirror.MirrorDownloads
 import com.ftapps.remft.data.mirror.SupportMirrorSql
+import com.ftapps.remft.data.onedrive.AccountCheckedMirror
 import com.ftapps.remft.data.onedrive.AutoBackupTurn
 import com.ftapps.remft.data.onedrive.BackupWake
 import com.ftapps.remft.data.onedrive.GraphClient
 import com.ftapps.remft.data.onedrive.MirrorSyncNow
+import com.ftapps.remft.data.onedrive.OneDriveAccountCheck
 import com.ftapps.remft.data.onedrive.OneDriveAuth
 import com.ftapps.remft.data.onedrive.OneDriveGrant
 import com.ftapps.remft.data.onedrive.OneDriveRig
@@ -46,6 +48,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -111,10 +114,12 @@ class OneDriveHookupTest {
             clock = { rig.now },
             log = BackupLog.None,
         )
+        val graph = GraphClient(auth, rig.http, baseUrl = server.url("/v1.0").toString(), sleeper = { }, log = BackupLog.None)
+        val account = OneDriveAccountCheck(rig.store, { graph.accountName() }, { mirror.adoptAccount(it, previous = null) }, BackupLog.None)
         val turn = AutoBackupTurn(
             store = rig.store,
             auth = auth,
-            mirror = mirror,
+            mirror = AccountCheckedMirror(account, mirror),
             runner = { throw IllegalStateException("no backup here") },
             wake = BackupWake(rig.store, WakeBooker { }, log = BackupLog.None),
             locks = { locks },
@@ -131,7 +136,7 @@ class OneDriveHookupTest {
         viewModel = AutoBackupViewModel(
             store = rig.store,
             auth = auth,
-            graph = GraphClient(auth, rig.http, baseUrl = server.url("/v1.0").toString(), sleeper = { }, log = BackupLog.None),
+            account = account,
             signIn = signIn,
             turn = turn,
             mirror = mirror,
@@ -166,6 +171,8 @@ class OneDriveHookupTest {
         MockResponse().setResponseCode(200).setHeader("Content-Type", "application/json").setBody("""{"mail":"$account"}"""),
     )
 
+    private fun accountRequestFails() = server.enqueue(MockResponse().setResponseCode(403))
+
     private fun bothFilesAreInTheOneDriveOf(account: String) {
         save(SettingKeys.OneDriveAccount, account)
         save(SettingKeys.MirrorAccount, account)
@@ -187,12 +194,38 @@ class OneDriveHookupTest {
     @Test
     fun turningSyncOnUploadsTheFilesWithoutAnotherTap() {
         rig.tokens.write("REFRESH")
+        save(SettingKeys.OneDriveAccount, "first@example.com")
         open(mirrorDelay = SOON)
         tap("auto-backup-onedrive-switch")
         waitFor { setting(SettingKeys.MirrorLastSync) != null }
         assertEquals(OneDriveAuth.TRUE, setting(SettingKeys.OneDriveOn))
         assertEquals(listOf(RECEIPT_PATH, MANUAL_PATH), remote.puts.sorted())
         assertEquals(listOf(MirrorState.MIRRORED, MirrorState.MIRRORED), mirrorRows().map { it.first })
+        assertTrue(remote.deletes.isEmpty())
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun anUnknownAccountHoldsTheMirrorUntilOneDriveSaysWhoItIs() {
+        bothFilesAreInTheOneDriveOf("first@example.com")
+        accountRequestFails()
+        accountRequestFails()
+        open(mirrorDelay = SOON)
+        tap("auto-backup-onedrive-connect")
+        waitFor { server.requestCount == 2 }
+        assertEquals(OneDriveAuth.TRUE, setting(SettingKeys.OneDriveOn))
+        assertNull(setting(SettingKeys.OneDriveAccount))
+        assertNull(setting(SettingKeys.MirrorLastSync))
+        assertEquals(listOf(MirrorState.MIRRORED to "OLD-1", MirrorState.MIRRORED to "OLD-2"), mirrorRows())
+        assertTrue(remote.puts.isEmpty())
+        assertEquals(0, remote.moveCalls)
+        signedInAs("second@example.com")
+        viewModel.syncNow()
+        waitFor { setting(SettingKeys.MirrorLastSync) != null }
+        assertEquals("second@example.com", setting(SettingKeys.OneDriveAccount))
+        assertEquals("second@example.com", setting(SettingKeys.MirrorAccount))
+        assertEquals(listOf(RECEIPT_PATH, MANUAL_PATH), remote.puts.sorted())
+        assertTrue(mirrorRows().none { it.second == null || it.second!!.startsWith("OLD-") })
         assertTrue(remote.deletes.isEmpty())
     }
 

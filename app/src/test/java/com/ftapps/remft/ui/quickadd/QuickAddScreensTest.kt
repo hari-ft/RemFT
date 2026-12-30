@@ -24,6 +24,7 @@ import com.ftapps.remft.ui.theme.RemftTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -79,6 +80,17 @@ class QuickAddScreensTest {
         assertEquals("2026-11-21T02:30:00.000Z", row["remind_at"])
         assertEquals(0, compose.onAllNodesWithTagCount("quick-add-deadline-dialog"))
         assertEquals(0, compose.onAllNodesWithTagCount("home-quick-add-token-due"))
+    }
+
+    @Test
+    fun aTypedRepeatRingsOnlyAtItsOwnTime() {
+        show()
+        compose.onNodeWithTag("home-quick-add").performTextInput("water plants every day 11am")
+        waitFor { compose.onAllNodesWithTagCount("home-quick-add-token-repeat") == 1 }
+        compose.onNodeWithTag("home-quick-add").performImeAction()
+        waitFor { tasks.query("SELECT id FROM tasks").size > 1 }
+        val rows = tasks.query("SELECT due_at, remind_at FROM tasks")
+        assertTrue(rows.all { it["due_at"] != null && it["remind_at"] == it["due_at"] })
     }
 
     @Test

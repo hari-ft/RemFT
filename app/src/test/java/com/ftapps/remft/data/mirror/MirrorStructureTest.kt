@@ -208,6 +208,121 @@ class MirrorStructureTest {
         assertEquals(2, result.movedToReview)
     }
 
+    private fun deleteInOneDrive() = runBlocking { rig.store.set(SettingKeys.DeletedInOneDrive.name, "delete") }
+
+    @Test
+    fun withDeleteChosenEmptyingTheBinDeletesTheFileAndItsEmptyBinFolders() {
+        deleteInOneDrive()
+        catchUp()
+        val id = row("01F3.pdf")!!.itemId!!
+        binBill()
+        catchUp()
+        assertTrue(remote.deletes.isEmpty())
+        assertEquals("Files/Recycle bin/Bills/2025/bill (F3).pdf", remote.pathOf(id))
+        sql.exec("DELETE FROM trash_items")
+        val result = catchUp()
+        assertFalse(remote.exists(id))
+        assertNull(row("01F3.pdf"))
+        assertEquals(0, result.movedToReview)
+        assertEquals(2, result.deleted)
+        assertFalse(remote.folders().any { it.startsWith("Files/reviewneeded") || it.startsWith("Files/Recycle bin/") })
+        assertTrue(remote.folders().contains("Files/Bills/2025"))
+        assertEquals(listOf("Files/Docs/manual (F2).txt", "Files/Tasks/Pay rent/receipt (F1).png"), remote.paths().sorted())
+        val calls = remote.deletes.size
+        assertEquals(0, catchUp().deleted)
+        assertEquals(calls, remote.deletes.size)
+    }
+
+    @Test
+    fun withDeleteChosenAndTheBinOffTheFileThenItsEmptyFolderAreDeleted() {
+        deleteInOneDrive()
+        catchUp()
+        val folder = remote.idOf("Files/Bills/2025")!!
+        val file = row("01F3.pdf")!!.itemId!!
+        sql.exec("DELETE FROM file_rows WHERE id = 'F3'")
+        sql.exec("DELETE FROM folders WHERE id = 'D3'")
+        catchUp()
+        assertFalse(remote.exists(file))
+        assertFalse(remote.exists(folder))
+        assertTrue(remote.folders().contains("Files/Bills"))
+        assertFalse(remote.folders().contains("Files/reviewneeded"))
+    }
+
+    @Test
+    fun withDeleteChosenAFolderHoldingAnUnknownFileStillGoesToReviewNeeded() {
+        deleteInOneDrive()
+        catchUp()
+        val folder = remote.idOf("Files/Bills/2025")!!
+        val mine = remote.addFile("Files/Bills/2025/added on the web.txt", "mine".toByteArray())
+        sql.exec("DELETE FROM file_rows WHERE id = 'F3'")
+        sql.exec("DELETE FROM folders WHERE id = 'D3'")
+        catchUp()
+        assertEquals("Files/reviewneeded/Bills/2025", remote.pathOf(folder))
+        assertEquals("Files/reviewneeded/Bills/2025/added on the web.txt", remote.pathOf(mine))
+        assertEquals(listOf("Files/Bills/2025/bill (F3).pdf"), remote.deletes)
+    }
+
+    @Test
+    fun withDeleteChosenWhatARestoreLeftBehindStillGoesToReviewNeeded() {
+        deleteInOneDrive()
+        catchUp()
+        val newer = remote.addFile("Files/Docs/newer (F9).txt", "newer".toByteArray())
+        val bill = row("01F3.pdf")!!.itemId!!
+        val folder = remote.idOf("Files/Bills/2025")!!
+        runBlocking { rig.store.remove(SettingKeys.MirrorReviewSweptAt.name) }
+        sql.exec("DELETE FROM file_rows WHERE id = 'F3'")
+        sql.exec("DELETE FROM folders WHERE id = 'D3'")
+        catchUp()
+        assertTrue(remote.deletes.isEmpty())
+        assertEquals("Files/reviewneeded/Docs/newer (F9).txt", remote.pathOf(newer))
+        assertEquals("Files/reviewneeded/Bills/2025", remote.pathOf(folder))
+        assertEquals("Files/reviewneeded/Bills/2025/bill (F3).pdf", remote.pathOf(bill))
+        catchUp()
+        assertTrue(remote.deletes.isEmpty())
+    }
+
+    @Test
+    fun withDeleteChosenWhatIsAlreadyInReviewNeededStays() {
+        catchUp()
+        val bill = row("01F3.pdf")!!.itemId!!
+        sql.exec("DELETE FROM file_rows WHERE id = 'F3'")
+        catchUp()
+        deleteInOneDrive()
+        catchUp()
+        assertEquals("Files/reviewneeded/Bills/2025/bill (F3).pdf", remote.pathOf(bill))
+        assertTrue(remote.deletes.isEmpty())
+    }
+
+    @Test
+    fun aDeleteThatFailsIsTriedAgain() {
+        deleteInOneDrive()
+        catchUp()
+        val file = row("01F2.txt")!!.itemId!!
+        sql.exec("DELETE FROM file_rows WHERE id = 'F2'")
+        remote.failMoves.add(file)
+        catchUp()
+        assertTrue(remote.exists(file))
+        assertNotNull(row("01F2.txt"))
+        remote.failMoves.clear()
+        assertEquals(1, catchUp().deleted)
+        assertFalse(remote.exists(file))
+        assertNull(row("01F2.txt"))
+    }
+
+    @Test
+    fun withDeleteChosenAWholeEmptyFolderTreeIsDeletedWithoutTouchingReviewNeeded() {
+        deleteInOneDrive()
+        sql.exec("INSERT INTO folders (id, workspace_id, name) VALUES ('D4', 'WS', 'Outer')")
+        sql.exec("INSERT INTO folders (id, workspace_id, name, parent_id) VALUES ('D5', 'WS', 'Inner', 'D4')")
+        catchUp()
+        assertTrue(remote.folders().contains("Files/Outer/Inner"))
+        sql.exec("DELETE FROM folders WHERE id IN ('D4', 'D5')")
+        catchUp()
+        assertFalse(remote.folders().any { it.startsWith("Files/Outer") || it.startsWith("Files/reviewneeded") })
+        catchUp()
+        assertEquals(listOf("Files/Outer"), remote.deletes)
+    }
+
     @Test
     fun aNameAlreadyInReviewNeededGetsANumber() {
         catchUp()
