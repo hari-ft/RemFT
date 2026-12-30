@@ -32,6 +32,7 @@ class OneDriveTriggers(
     private val holder: DatabaseHolder,
     private val locks: () -> WorkLocks,
     private val cacheDir: File,
+    private val mirrorDelay: Duration = MIRROR_DELAY,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var observing = false
@@ -120,7 +121,7 @@ class OneDriveTriggers(
         synchronized(this) {
             mirrorPending?.cancel()
             mirrorPending = scope.launch {
-                delay(MIRROR_DELAY.toMillis())
+                delay(mirrorDelay.toMillis())
                 if (holder.isRestoring) return@launch
                 runCatching { turn.catchUpMirror() }.onFailure { if (it !is CancellationException) AndroidBackupLog.warn("mirror.catch_up_failed", it) }
             }

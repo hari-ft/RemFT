@@ -3,7 +3,6 @@ package com.ftapps.remft.testing
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import com.ftapps.remft.data.bin.RecycleBin
-import com.ftapps.remft.data.db.RemftDatabase
 import com.ftapps.remft.data.files.AttachmentStore
 import com.ftapps.remft.data.files.FilesRepository
 import com.ftapps.remft.data.files.OneDriveNames
@@ -43,7 +42,7 @@ class TestFiles(
     val holder get() = tasks.holder
     val settings: SettingsStore get() = tasks.settings
     var failDatabase = false
-    val database: () -> RemftDatabase = { if (failDatabase) throw IllegalStateException("database closed") else tasks.holder.db }
+    val database = HookedDatabase(tasks.holder) { if (failDatabase) throw IllegalStateException("database closed") }
     val workspace: String = runBlocking { tasks.identity.resolve().workspaceId }
     val dir: File = tasks.attachments
     val bin = RecycleBin(database, binSettings ?: tasks.settings, dir, { workspace }, clock)

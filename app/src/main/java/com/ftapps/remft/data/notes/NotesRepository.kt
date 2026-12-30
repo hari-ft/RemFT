@@ -48,9 +48,9 @@ class NotesRepository(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observeList(): Flow<List<NoteEntity>> =
-        flow { emit(workspaceId()) }.flatMapLatest { dao.observeAll(it) }.flowOn(Dispatchers.IO)
+        holder.watch { db -> flow { emit(workspaceId()) }.flatMapLatest { db.notesDao().observeAll(it) } }.flowOn(Dispatchers.IO)
 
-    fun observe(id: String): Flow<NoteEntity?> = dao.observe(id).flowOn(Dispatchers.IO)
+    fun observe(id: String): Flow<NoteEntity?> = holder.watch { it.notesDao().observe(id) }.flowOn(Dispatchers.IO)
 
     suspend fun get(id: String): NoteEntity? = withContext(Dispatchers.IO) { dao.get(id) }
 

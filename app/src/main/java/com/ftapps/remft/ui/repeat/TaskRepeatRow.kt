@@ -33,15 +33,11 @@ import com.ftapps.remft.R
 import com.ftapps.remft.data.alarm.AppLogs
 import com.ftapps.remft.data.repeat.SeriesRepository
 import com.ftapps.remft.data.tasks.TasksRepository
-import com.ftapps.remft.domain.repeat.RepeatEditor
-import com.ftapps.remft.domain.repeat.RepeatRule
 import com.ftapps.remft.domain.repeat.SeriesRecord
 import com.ftapps.remft.domain.repeat.SeriesTooDenseException
-import com.ftapps.remft.domain.repeat.WallClock
 import com.ftapps.remft.domain.tasks.Change
 import com.ftapps.remft.domain.tasks.DefaultTime
 import com.ftapps.remft.domain.tasks.Task
-import com.ftapps.remft.domain.tasks.TaskDefaults
 import com.ftapps.remft.domain.tasks.TaskPatch
 import com.ftapps.remft.ui.components.MarkedCard
 import com.ftapps.remft.ui.components.PreviewSurface
@@ -49,15 +45,20 @@ import com.ftapps.remft.ui.components.RemftTextButton
 import com.ftapps.remft.ui.tasks.LocalTasksEnvironment
 import com.ftapps.remft.ui.tasks.rememberDateFormat
 import com.ftapps.remft.ui.tasks.successSwitchColors
+import com.ftapps.remft.ui.tasks.toInstant
+import com.ftapps.remft.ui.tasks.toLocal
 import com.ftapps.remft.ui.theme.MarkedShapes
 import com.ftapps.remft.ui.theme.RemftTheme
 import com.ftapps.remft.ui.theme.Sizes
 import com.ftapps.remft.ui.theme.Space
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
-import java.time.LocalDate
+import kotlinx.coroutines.withContext
+import java.time.Duration
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
@@ -68,24 +69,23 @@ object TaskRepeatActions {
         return at?.let { LocalDateTime.ofInstant(it, zone) } ?: DefaultTime.repeatStart(now)
     }
 
-    suspend fun start(repository: TasksRepository, series: SeriesRepository, task: Task, rule: RepeatRule): String? {
+    suspend fun start(repository: TasksRepository, series: SeriesRepository, task: Task, choice: RepeatChoice): String? {
         val zone = repository.zone
         val now = LocalDateTime.ofInstant(repository.now(), zone)
-        var anchor = anchorFor(task, now, zone)
-        if (task.dueAt == null && task.remindAt == null) {
-            val first = RepeatEditor.firstRepeatDue(rule, anchor)
-            if (first != null) {
-                anchor = first
-                repository.update(
-                    task.id,
-                    TaskPatch(
-                        dueAt = Change(first.atZone(zone).toInstant()),
-                        remindAt = Change(TaskDefaults.autoReminderFor(first, now)?.atZone(zone)?.toInstant()),
-                    ),
-                )
-            }
+        val timing = RepeatTiming.of(task, now, zone)
+        val planned = if (timing.day == null) timing.firstDue(choice.rule, choice.time, now) else timing.startAt(choice.time, now)
+        val dueAt = task.dueAt?.takeIf { it.toLocal(zone).truncatedTo(ChronoUnit.MINUTES) == planned } ?: planned.toInstant(zone)
+        val sameReminder = dueAt == task.dueAt && choice.remindMinutesBefore == timing.remindMinutesBefore
+        val remindAt = if (sameReminder) task.remindAt else choice.remindMinutesBefore?.let { dueAt.minus(Duration.ofMinutes(it.toLong())) }
+        if (dueAt != task.dueAt || remindAt != task.remindAt) {
+            repository.update(task.id, TaskPatch(dueAt = Change(dueAt), remindAt = Change(remindAt)))
         }
-        return series.start(task.id, rule, anchor.atZone(zone).toInstant())
+        return series.start(task.id, choice.rule, dueAt)
+    }
+
+    suspend fun change(series: SeriesRepository, record: SeriesRecord, choice: RepeatChoice) {
+        val change = RepeatTiming.of(record).changeFrom(record.rule, choice) ?: return
+        series.updateSchedule(record.id, change.rule, change.time, change.remindMinutesBefore)
     }
 }
 
@@ -124,16 +124,14 @@ fun TaskRepeatRow(task: Task, modifier: Modifier = Modifier) {
         modifier = modifier.testTag("repeat-row"),
     )
     if (editing) {
-        val now = LocalDateTime.ofInstant(repository.now(), zone)
-        val today = now.toLocalDate()
+        val now = remember { LocalDateTime.ofInstant(repository.now(), zone) }
         val current = record
-        val anchor: LocalDate = current?.let { WallClock.wallClock(it.anchorAt, it.timezone).toLocalDate() }
-            ?: TaskRepeatActions.anchorFor(task, now, zone).toLocalDate()
+        val timing = remember { if (current != null) RepeatTiming.of(current) else RepeatTiming.of(task, now, zone) }
         RepeatEditorSheet(
-            anchor = anchor,
+            timing = timing,
             initial = rule,
             format = format,
-            today = today,
+            now = now,
             previewFrom = if (current != null) TaskRepeatActions.anchorFor(task, now, zone).toLocalDate() else null,
             onDismiss = { editing = false },
             onTurnOff = if (current != null) {
@@ -144,14 +142,16 @@ fun TaskRepeatRow(task: Task, modifier: Modifier = Modifier) {
             } else {
                 null
             },
-            onSave = { picked ->
+            onSave = { choice ->
                 editing = false
                 scope.launch {
                     runCatching {
-                        if (current == null) {
-                            TaskRepeatActions.start(repository, series, task, picked)
-                        } else if (picked != rule) {
-                            series.updateRule(current.id, picked)
+                        withContext(NonCancellable) {
+                            if (current == null) {
+                                TaskRepeatActions.start(repository, series, task, choice)
+                            } else {
+                                TaskRepeatActions.change(series, current, choice)
+                            }
                         }
                     }.onFailure(report)
                 }

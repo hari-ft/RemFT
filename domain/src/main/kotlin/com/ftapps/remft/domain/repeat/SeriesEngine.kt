@@ -145,6 +145,50 @@ class SeriesEngine(
         return w.changes()
     }
 
+    fun updateSchedule(
+        state: SeriesState,
+        seriesId: String,
+        rule: RepeatRule,
+        time: LocalTime? = null,
+        remindMinutesBefore: Edit<Int?>? = null,
+    ): SeriesChangeSet {
+        if (time == null && remindMinutesBefore == null) return updateRule(state, seriesId, rule)
+        val w = SeriesWorking(state, now)
+        val s = w.series[seriesId] ?: return w.changes()
+        val template = when {
+            remindMinutesBefore == null -> s.template
+            remindMinutesBefore.value == null -> s.template.without(SeriesTemplate.RemindMinutesBefore)
+            else -> s.template.with(SeriesTemplate.RemindMinutesBefore, JsonPrimitive(remindMinutesBefore.value))
+        }
+        val next = s.copy(
+            ruleJson = rule.toJsonString(),
+            templateJson = template.toJsonString(),
+            anchorAt = if (time == null) s.anchorAt else atWallTime(s.anchorDay, time, s.timezone),
+            updatedAt = now,
+        )
+        w.putSeries(next)
+        retime(w, next, time, remindMinutesBefore)
+        rebuildFuture(w, next)
+        return w.changes()
+    }
+
+    private fun retime(w: SeriesWorking, s: SeriesRecord, time: LocalTime?, remindMinutesBefore: Edit<Int?>?) {
+        val fromDay = window(s).from
+        val open = w.rowsOf(s.id).filter { it.status !in Finished }
+        val coming = if (s.isCompletionSeries) open else open.filter { it.occurrenceDate != null && it.occurrenceDate >= fromDay }
+        for (row in coming) {
+            val oldBase = row.dueAt ?: row.remindAt ?: continue
+            val newBase = if (time == null) oldBase else atWallTime(WallClock.wallDay(oldBase, s.timezone), time, s.timezone)
+            val remindAt = if (remindMinutesBefore == null) {
+                row.remindAt?.plus(Duration.between(oldBase, newBase))
+            } else {
+                remindMinutesBefore.value?.let { minutesBefore(newBase, it) }
+            }
+            if (newBase == oldBase && remindAt == row.remindAt) continue
+            w.writeRow(row.id) { it.copy(dueAt = newBase, remindAt = remindAt, snoozedUntil = null) }
+        }
+    }
+
     fun stop(state: SeriesState, seriesId: String, fromDay: String? = null, keepTaskId: String? = null): SeriesChangeSet {
         val w = SeriesWorking(state, now)
         val s = w.series[seriesId]
@@ -153,7 +197,7 @@ class SeriesEngine(
             return w.changes()
         }
         val from = fromDay ?: window(s).from
-        val keepHead = s.isCompletionSeries && fromDay == null
+        val keepHead = s.readableRule?.isAfterCompletion == true && fromDay == null
         val rows = w.rowsOf(s.id).toMutableList()
         val detach: (OccurrenceRow) -> OccurrenceRow = { it.copy(seriesId = null, occurrenceDate = null, spawnedFromTaskId = null) }
         if (keepTaskId != null && rows.any { it.id == keepTaskId }) {
@@ -327,7 +371,7 @@ class SeriesEngine(
         val seriesId = task.seriesId ?: return null
         val completedAt = task.completedAt ?: return null
         val s = w.series[seriesId] ?: return null
-        if (!s.isCompletionSeries) return null
+        if (s.readableRule?.isAfterCompletion != true) return null
         val rows = w.rowsOf(s.id)
         if (rows.any { it.spawnedFromTaskId == task.id }) return null
         val slotDay = task.occurrenceDate
@@ -396,7 +440,7 @@ class SeriesEngine(
         var slot = day
         var move: (OccurrenceRow) -> OccurrenceRow = { it }
         if (!completion && !patternPlans(s, day)) {
-            val planned = plannedDays(s)
+            val planned = plannedDays(s).ifEmpty { Recurrence.expand(s.rule, anchor = s.anchorDay, max = 1) }
             if (planned.isEmpty()) return null
             slot = planned.firstOrNull { it >= day } ?: planned.first()
             val clock = clockOf(s.anchorAt, tz)

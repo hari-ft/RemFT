@@ -289,7 +289,7 @@ class BinSettingDeletesTest {
         val t = open()
         val store = UnreadableSettings.store()
         assertTrue(store.binEnabled())
-        val bin = RecycleBin({ t.holder.db }, store, t.attachments, { t.repository.workspaceId() })
+        val bin = RecycleBin(t.holder, store, t.attachments, { t.repository.workspaceId() })
         assertTrue(bin.enabled())
     }
 

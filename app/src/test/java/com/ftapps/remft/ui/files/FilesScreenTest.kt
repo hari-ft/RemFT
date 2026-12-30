@@ -1,5 +1,6 @@
 package com.ftapps.remft.ui.files
 
+import android.database.sqlite.SQLiteDatabase
 import android.os.Looper
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.BackHandler
@@ -143,6 +144,26 @@ class FilesScreenTest {
         rig.environment.requests.open(FileLinks.idOf("remft://file/$file"))
         waitFor { exists("crumb-$folder") && exists("file-row-$file") }
         assertEquals(null, rig.environment.requests.requests.value)
+    }
+
+    @Test
+    fun aRestoreUnderTheOpenScreenShowsTheRestoredFoldersAndKeepsAFileLinkWaiting() {
+        val file = rig.add("target.txt")
+        showFiles()
+        waitFor { exists("file-row-$file") }
+        rig.holder.detachForRestore()?.close()
+        rig.environment.requests.open(FileLinks.idOf("remft://file/$file"))
+        compose.waitForIdle()
+        assertEquals(file, rig.environment.requests.requests.value)
+
+        SQLiteDatabase.openDatabase(rig.holder.file.path, null, SQLiteDatabase.OPEN_READWRITE).use {
+            it.execSQL("INSERT INTO folders (id, workspace_id, name) VALUES ('RESTORED', '${rig.workspace}', 'Receipts')")
+        }
+        rig.holder.reopenAfterRestore()
+        rig.holder.db
+        waitFor { exists("folder-row-RESTORED") }
+        waitFor { rig.environment.requests.requests.value == null }
+        assertTrue(exists("file-row-$file"))
     }
 
     private fun top(tag: String): Float = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.top

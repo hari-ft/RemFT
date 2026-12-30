@@ -94,6 +94,7 @@ class TaskSheetStateTest {
         assertEquals("Before the 25th", first["description"])
         assertEquals("0", first["is_urgent"])
         assertEquals("2026-11-21T04:30:00.000Z", first["due_at"])
+        assertEquals("2026-11-21T04:30:00.000Z", first["remind_at"])
     }
 
     @Test

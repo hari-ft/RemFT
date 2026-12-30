@@ -5,6 +5,7 @@ import com.ftapps.remft.domain.text.fill
 import com.ftapps.remft.domain.time.DateFormats
 import java.time.LocalDate
 import java.time.Month
+import java.time.MonthDay
 import java.time.format.TextStyle
 import java.util.Locale
 
@@ -40,7 +41,7 @@ class RepeatSentence(private val strings: RepeatStrings) {
         val head = if (rule.isAfterCompletion) {
             afterCompletion(rule)
         } else {
-            calendar(rule, anchor?.let { runCatching { LocalDate.parse(it) }.getOrNull() })
+            inSeason(rule, calendar(rule, anchor?.let { runCatching { LocalDate.parse(it) }.getOrNull() }))
         }
         val end = end(rule, dateFormat)
         return if (end.isEmpty()) head else "$head · $end"
@@ -89,6 +90,13 @@ class RepeatSentence(private val strings: RepeatStrings) {
     private fun monthName(month: Int): String = Month.of(month).getDisplayName(TextStyle.FULL, locale)
 
     private fun monthShort(month: Int): String = Month.of(month).getDisplayName(TextStyle.SHORT, locale)
+
+    fun monthDay(day: MonthDay): String = "${day.dayOfMonth} ${monthShort(day.monthValue)}"
+
+    private fun inSeason(rule: RepeatRule, sentence: String): String {
+        val season = rule.season ?: return sentence
+        return t(RepeatString.PatternSeason, "rule" to sentence, "from" to monthDay(season.from), "to" to monthDay(season.to))
+    }
 
     private fun calendar(rule: RepeatRule, anchor: LocalDate?): String {
         val rhythm = frequency(rule)

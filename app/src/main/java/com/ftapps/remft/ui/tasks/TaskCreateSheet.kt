@@ -230,7 +230,7 @@ fun TaskCreateSheet(
                 ),
             )
         } else {
-            val rule = repeatDraft.rule
+            val repeatFrom = repeatDraft.settle(state, now())
             saver.create(
                 TaskDraft(
                     title = state.title.trim(),
@@ -240,8 +240,8 @@ fun TaskCreateSheet(
                     remindAt = state.remindAt?.toInstant(zone),
                     isUrgent = state.isUrgent,
                 ),
-                rule,
-                rule?.let { repeatDraft.anchor(state, now()).toInstant(zone) },
+                repeatDraft.rule,
+                repeatFrom?.toInstant(zone),
             )
         }
     }
@@ -313,10 +313,7 @@ fun TaskCreateSheet(
                         value = state.dueAt,
                         now = now,
                         clearDescription = stringResource(R.string.task_clearDue),
-                        onChanged = {
-                            state.changeDue(it, now())
-                            repeatDraft.onDueTouched()
-                        },
+                        onChanged = { repeatDraft.changeDue(state, it, now()) },
                         modifier = Modifier.padding(start = Space.x4, end = Space.x3, top = Space.x1, bottom = Space.x3),
                         leadingInset = 0.dp,
                     )
@@ -331,7 +328,7 @@ fun TaskCreateSheet(
                         now = now,
                         deadline = state.dueAt,
                         clearDescription = stringResource(R.string.task_clearReminder),
-                        onChanged = { state.changeRemind(it) },
+                        onChanged = { repeatDraft.changeRemind(state, it) },
                         modifier = Modifier.padding(start = Space.x4, end = Space.x3, top = Space.x1, bottom = Space.x3),
                         leadingInset = 0.dp,
                     )

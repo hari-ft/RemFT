@@ -114,7 +114,7 @@ class AlarmSchedulerTest {
         assertEquals(0, scheduled(t).size)
         val restarted = AlarmEnvironment(
             context = t.context,
-            database = { t.tasks.holder.db },
+            database = t.tasks.holder,
             identity = t.tasks.identity,
             settings = t.tasks.settings,
             tasks = t.tasks.repository,
@@ -164,7 +164,7 @@ class AlarmSchedulerTest {
         })
         val env = AlarmEnvironment(
             context = t.context,
-            database = { t.tasks.holder.db },
+            database = t.tasks.holder,
             identity = t.tasks.identity,
             settings = broken,
             tasks = t.tasks.repository,

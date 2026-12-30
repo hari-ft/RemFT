@@ -11,8 +11,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.retryWhen
@@ -63,7 +61,7 @@ class AlarmRingController(private val env: AlarmEnvironment) {
             withTimeoutOrNull(DECIDE_TIMEOUT_MS) { runCatching { reload() } }
             if (!mutable.value.decided) mutable.value = mutable.value.copy(decided = true)
             val changes = merge(
-                flow { emitAll(env.database().invalidationTracker.createFlow("tasks", "reminders", emitInitialState = false)) }
+                env.database.watch { it.invalidationTracker.createFlow("tasks", "reminders", emitInitialState = false) }
                     .retryWhen { _, _ ->
                         delay(RETRY_MS)
                         true

@@ -2,7 +2,7 @@ package com.ftapps.remft.data.alarm
 
 import android.annotation.SuppressLint
 import android.content.Context
-import com.ftapps.remft.data.db.RemftDatabase
+import com.ftapps.remft.data.db.DatabaseSource
 import com.ftapps.remft.data.identity.LocalIdentityRepository
 import com.ftapps.remft.data.prefs.SettingsStore
 import com.ftapps.remft.data.tasks.TasksRepository
@@ -19,7 +19,7 @@ import java.time.Clock
 
 class AlarmEnvironment(
     val context: Context,
-    val database: () -> RemftDatabase,
+    val database: DatabaseSource,
     val identity: LocalIdentityRepository,
     val settings: SettingsStore,
     val tasks: TasksRepository,

@@ -114,7 +114,7 @@ class SeriesRepositoryTest {
     }
 
     private fun bin(): RecycleBin =
-        RecycleBin({ t.holder.db }, t.settings, t.attachments, { t.identity.resolve().workspaceId })
+        RecycleBin(t.holder, t.settings, t.attachments, { t.identity.resolve().workspaceId })
 
     private fun table(name: String): List<Map<String, String?>> = t.query("SELECT * FROM $name ORDER BY 1, 2")
 

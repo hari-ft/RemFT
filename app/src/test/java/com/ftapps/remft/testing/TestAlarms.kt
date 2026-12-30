@@ -69,10 +69,7 @@ class TestAlarms(
     val snoozeOrder = snoozeSource?.let(::SnoozeOrderSnapshot) ?: SnoozeOrderSnapshot.of(tasks.settings)
     val env = AlarmEnvironment(
         context = context,
-        database = {
-            onDatabase()
-            tasks.holder.db
-        },
+        database = HookedDatabase(tasks.holder, onDatabase),
         identity = tasks.identity,
         settings = tasks.settings,
         tasks = tasks.repository,

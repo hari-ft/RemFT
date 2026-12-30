@@ -296,8 +296,7 @@ private fun QuickAddChips(
             RepeatRule.fromJson(quick.toJson())?.let { repeat ->
                 RepeatSentence(QuickAddRepeatStrings(resources))
                     .sentence(repeat, format, parsed.dueAt?.toLocalDate()?.toString())
-                    .split(" · ")
-                    .first()
+                    .let { if (repeat.end.isNever) it.split(" · ").first() else it }
             }
         }.orEmpty()
     }

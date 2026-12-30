@@ -15,6 +15,7 @@ object EnglishRepeatStrings : RepeatStrings {
         "repeat.pattern.on" to "{rule} on {what}",
         "repeat.pattern.in" to "{rule} in {what}",
         "repeat.pattern.cycle" to "{rule} ({months})",
+        "repeat.pattern.season" to "{rule}, {from} to {to}",
         "repeat.dayOrdinal.st" to "{n}st",
         "repeat.dayOrdinal.nd" to "{n}nd",
         "repeat.dayOrdinal.rd" to "{n}rd",

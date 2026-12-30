@@ -33,7 +33,7 @@ object TasksModule {
         settings: SettingsStore,
         series: SeriesRepository,
     ): TasksRepository = TasksRepository(
-        database = { holder.db },
+        database = holder,
         identity = identity,
         settings = settings,
         clock = LiveZoneClock,

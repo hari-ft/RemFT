@@ -1,6 +1,6 @@
 package com.ftapps.remft.data.files
 
-import com.ftapps.remft.data.db.RemftDatabase
+import com.ftapps.remft.data.db.DatabaseSource
 import com.ftapps.remft.data.db.entity.FileMirrorEntity
 import com.ftapps.remft.data.mirror.MirrorLayout
 import com.ftapps.remft.data.mirror.SupportMirrorSql
@@ -8,13 +8,10 @@ import com.ftapps.remft.domain.backup.PathText
 import com.ftapps.remft.domain.backup.mirror.MirrorState
 import com.ftapps.remft.domain.time.UtcText
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.onStart
@@ -28,9 +25,8 @@ sealed interface OneDriveName {
     data class Missing(val path: String?, val itemId: String? = null, val lastSeen: String? = null, val expected: Boolean = false) : OneDriveName
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class OneDriveNames(
-    private val database: () -> RemftDatabase,
+    private val database: DatabaseSource,
     private val connected: Flow<Boolean?>,
     private val checkConnected: suspend () -> Unit = {},
 ) {
@@ -38,7 +34,7 @@ class OneDriveNames(
         val storedName = localPath?.let { PathText.basename(it) }?.takeIf { it.isNotEmpty() }
         val mirror: Flow<FileMirrorEntity?> =
             if (storedName == null) flowOf(null)
-            else flow { emit(Unit) }.flatMapLatest { database().filesDao().watchMirror(storedName) }
+            else database.watch { it.filesDao().watchMirror(storedName) }
         val known = connected.onStart { runCatching { checkConnected() } }.filterNotNull()
         return combine(known, mirror) { on, row -> if (on) withExpected(of(row), storedName) else OneDriveName.Off }
             .distinctUntilChanged()

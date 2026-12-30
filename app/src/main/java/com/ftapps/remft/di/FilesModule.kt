@@ -43,7 +43,7 @@ object FilesModule {
         identity: LocalIdentityRepository,
         settings: SettingsStore,
     ): RecycleBin = RecycleBin(
-        database = { holder.db },
+        database = holder,
         settings = settings,
         attachmentsDir = attachmentsDir(context),
         workspaceId = identity::workspaceId,
@@ -57,7 +57,7 @@ object FilesModule {
         bin: RecycleBin,
         downloads: Provider<MirrorDownloads>,
     ): AttachmentStore = AttachmentStore(
-        database = { holder.db },
+        database = holder,
         directory = attachmentsDir(context),
         bin = bin,
         fetchMissing = { id -> downloads.get().fetchNow(id) },
@@ -72,7 +72,7 @@ object FilesModule {
         identity: LocalIdentityRepository,
         bin: RecycleBin,
     ): FilesRepository = FilesRepository(
-        database = { holder.db },
+        database = holder,
         workspaceId = identity::workspaceId,
         bin = bin,
     )
@@ -102,7 +102,7 @@ object FilesModule {
         bin = bin,
         settings = settings,
         authority = BuildConfig.FILES_AUTHORITY,
-        oneDriveNames = OneDriveNames({ holder.db }, auth.connected, checkConnected = { auth.isConnected() }),
+        oneDriveNames = OneDriveNames(holder, auth.connected, checkConnected = { auth.isConnected() }),
         oneDriveSync = sync,
     )
 }

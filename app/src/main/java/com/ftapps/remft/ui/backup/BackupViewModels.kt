@@ -21,8 +21,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -92,7 +90,7 @@ internal fun backupReminderDue(
     store: SettingsStore,
     now: () -> ZonedDateTime = ZonedDateTime::now,
 ): Flow<Boolean> {
-    val dataChanges = flow { emitAll(holder.db.invalidationTracker.createFlow("tasks", "notes")) }
+    val dataChanges = holder.watch { it.invalidationTracker.createFlow("tasks", "notes") }
         .map { }
         .catch { emit(Unit) }
     return combine(

@@ -44,7 +44,7 @@ class TimeTicksTest {
     }
 
     private fun repository(clock: Clock, changes: MutableSharedFlow<Unit>) =
-        TasksRepository({ tasks.holder.db }, tasks.identity, tasks.settings, clock, timeChanges = changes)
+        TasksRepository(tasks.holder, tasks.identity, tasks.settings, clock, timeChanges = changes)
 
     private fun local(text: String, zone: ZoneId = kolkata): Instant = LocalDateTime.parse(text).atZone(zone).toInstant()
 

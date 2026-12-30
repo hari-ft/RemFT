@@ -14,6 +14,8 @@ val RepeatWeekdays: List<String> = listOf("MO", "TU", "WE", "TH", "FR", "SA", "S
 
 const val MaxOccurrences: Int = 400
 
+private const val SeasonBasis = "season"
+
 enum class RepeatFreq(val wire: String) {
     Daily("daily"),
     Weekly("weekly"),
@@ -95,6 +97,7 @@ data class RepeatRule(
     val byMonth: List<Int> = emptyList(),
     val end: RepeatEnd = RepeatEnd.Never,
     val basis: RepeatBasis = RepeatBasis.Calendar,
+    val season: RepeatSeason? = null,
 ) {
     val isAfterCompletion: Boolean get() = basis == RepeatBasis.Completion
 
@@ -106,6 +109,10 @@ data class RepeatRule(
         if (byMonth.isNotEmpty()) put("byMonth", buildJsonArray { byMonth.forEach { add(JsonPrimitive(it)) } })
         put("end", end.toJson())
         if (isAfterCompletion) put("basis", "completion")
+        if (season != null) {
+            put("basis", SeasonBasis)
+            put("season", season.toJson())
+        }
     }
 
     fun toJsonString(): String = RepeatJson.encodeToString(JsonElement.serializer(), toJson())
@@ -119,7 +126,13 @@ data class RepeatRule(
                 rawBasis == null || rawBasis is JsonNull -> RepeatBasis.Calendar
                 rawBasis.stringOrNull() == "calendar" -> RepeatBasis.Calendar
                 rawBasis.stringOrNull() == "completion" -> RepeatBasis.Completion
+                rawBasis.stringOrNull() == SeasonBasis -> RepeatBasis.Calendar
                 else -> return null
+            }
+            val season = if (rawBasis.stringOrNull() == SeasonBasis) {
+                RepeatSeason.fromJson(value["season"]) ?: return null
+            } else {
+                null
             }
             val interval = value["interval"].intOrNull()
             val weekdays = value["byWeekday"].listOrEmpty() ?: return null
@@ -133,6 +146,7 @@ data class RepeatRule(
                 byMonth = months.mapNotNull { it.intOrNull() },
                 end = RepeatEnd.fromJson(value["end"]),
                 basis = basis,
+                season = season,
             )
         }
 
@@ -178,6 +192,10 @@ fun validateRepeatRule(rule: RepeatRule): String? {
         if (rule.byWeekday.isNotEmpty() || rule.byMonthDay.isNotEmpty() || rule.byMonth.isNotEmpty()) {
             return "basis=completion takes no byWeekday, byMonthDay or byMonth"
         }
+    }
+    if (rule.season != null) {
+        if (rule.isAfterCompletion) return "season is not allowed with basis=completion"
+        if (monthlyOrYearly) return "season is only allowed with freq=daily or weekly"
     }
     if (rule.byWeekday.isNotEmpty()) {
         if (rule.freq == RepeatFreq.Daily) return "byWeekday is not allowed with freq=daily; use freq=weekly"

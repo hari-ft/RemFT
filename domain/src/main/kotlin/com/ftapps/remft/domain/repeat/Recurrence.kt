@@ -4,6 +4,12 @@ import java.time.LocalDate
 
 object Recurrence {
     private const val IterationGuard = 20000
+    private const val SeasonGuard = 400
+    private const val DaysInLongestYear = 366
+
+    data class SeasonRun(val first: String, val last: String, val count: Int)
+
+    private class Period(val start: LocalDate, val days: () -> List<LocalDate>)
 
     fun expand(
         rule: RepeatRule,
@@ -31,11 +37,13 @@ object Recurrence {
 
         val out = mutableListOf<String>()
         var emitted = 0
-        for (step in 0 until IterationGuard) {
-            if (toDay != null && periodStart(rule, anchorDay, step) > toDay) return out
-            val candidates = candidates(rule, anchorDay, step).sorted()
-            for (candidate in candidates) {
+        var last: LocalDate? = null
+        for (period in periods(rule, anchorDay)) {
+            if (toDay != null && period.start > toDay) return out
+            for (candidate in period.days()) {
                 if (candidate < anchorDay) continue
+                if (last != null && candidate <= last) continue
+                last = candidate
                 if (untilDay != null && candidate > untilDay) return out
                 if (limit != null && emitted >= limit) return out
                 emitted += 1
@@ -46,6 +54,15 @@ object Recurrence {
             }
         }
         return out
+    }
+
+    fun seasonRuns(rule: RepeatRule, anchor: String, from: String? = null, max: Int = 2): List<SeasonRun> {
+        val season = rule.season ?: return emptyList()
+        return expand(rule, anchor = anchor, from = from, max = (max + 1) * DaysInLongestYear)
+            .groupBy { season.startYearOf(RepeatDays.parseKey(it)) }
+            .values
+            .take(max)
+            .map { SeasonRun(it.first(), it.last(), it.size) }
     }
 
     fun nextAfterCompletion(rule: RepeatRule, completedDay: String, emitted: Int = 1): String? {
@@ -140,16 +157,47 @@ object Recurrence {
         return result.sorted()
     }
 
+    private fun periods(rule: RepeatRule, anchor: LocalDate): Sequence<Period> {
+        val season = rule.season
+        if (season != null) return seasonPeriods(rule, season, anchor)
+        return (0 until IterationGuard).asSequence().map { step ->
+            Period(periodStart(rule, anchor, step)) { candidates(rule, anchor, step).sorted() }
+        }
+    }
+
+    private fun seasonPeriods(rule: RepeatRule, season: RepeatSeason, anchor: LocalDate): Sequence<Period> =
+        (0 until SeasonGuard).asSequence()
+            .map { anchor.year - 1 + it }
+            .filter { season.endOfSeasonStartedIn(it) >= anchor }
+            .map { year ->
+                val start = maxOf(season.startIn(year), anchor)
+                Period(start) { seasonDays(rule, anchor, start, season.endOfSeasonStartedIn(year)) }
+            }
+
+    private fun seasonDays(rule: RepeatRule, anchor: LocalDate, start: LocalDate, end: LocalDate): List<LocalDate> {
+        if (rule.freq == RepeatFreq.Daily) {
+            return generateSequence(start) { it.plusDays(rule.interval.toLong()) }.takeWhile { it <= end }.toList()
+        }
+        val targets = weekdayTargets(rule, anchor)
+        return generateSequence(startOfWeek(start)) { it.plusDays(rule.interval * 7L) }
+            .takeWhile { it <= end }
+            .flatMap { week -> targets.asSequence().map { week.plusDays(it.toLong()) } }
+            .filter { it in start..end }
+            .toList()
+    }
+
+    private fun weekdayTargets(rule: RepeatRule, anchor: LocalDate): List<Int> =
+        if (rule.byWeekday.isNotEmpty()) {
+            rule.byWeekday.map { RepeatWeekdays.indexOf(it.day) }.distinct().sorted()
+        } else {
+            listOf(RepeatDays.weekdayIndex(anchor))
+        }
+
     private fun candidates(rule: RepeatRule, anchor: LocalDate, step: Int): List<LocalDate> = when (rule.freq) {
         RepeatFreq.Daily -> listOf(anchor.plusDays(step.toLong() * rule.interval))
         RepeatFreq.Weekly -> {
             val weekStart = startOfWeek(anchor).plusDays(step.toLong() * rule.interval * 7)
-            val targets = if (rule.byWeekday.isNotEmpty()) {
-                rule.byWeekday.map { RepeatWeekdays.indexOf(it.day) }.toSet()
-            } else {
-                setOf(RepeatDays.weekdayIndex(anchor))
-            }
-            targets.sorted().map { weekStart.plusDays(it.toLong()) }
+            weekdayTargets(rule, anchor).map { weekStart.plusDays(it.toLong()) }
         }
         RepeatFreq.Monthly -> {
             val index = anchor.year * 12 + (anchor.monthValue - 1) + step * rule.interval

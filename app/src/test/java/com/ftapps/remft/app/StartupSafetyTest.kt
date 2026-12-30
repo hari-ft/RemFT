@@ -58,9 +58,9 @@ class StartupSafetyTest {
         locksDir = File(dataDir, BackupPaths.LOCKS_FOLDER),
     )
     private val identity = LocalIdentityRepository({ holder.db.identityDao() }, store)
-    private val series = SeriesRepository({ holder.db }, clock, scope)
-    private val tasks = TasksRepository({ holder.db }, identity, store, clock, paths.filesDir, series)
-    private val bin = RecycleBin({ holder.db }, store, paths.filesDir, identity::workspaceId, clock)
+    private val series = SeriesRepository(holder, clock, scope)
+    private val tasks = TasksRepository(holder, identity, store, clock, paths.filesDir, series)
+    private val bin = RecycleBin(holder, store, paths.filesDir, identity::workspaceId, clock)
     private val maintenance = FilesMaintenance(bin, AttachmentStore({ holder.db }, paths.filesDir, bin, clock))
     private val startup: AppStartup = AppStartup(
         databaseHolder = holder,

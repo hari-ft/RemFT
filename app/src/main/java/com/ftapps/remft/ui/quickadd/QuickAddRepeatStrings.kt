@@ -25,6 +25,7 @@ class QuickAddRepeatStrings(private val resources: Resources) : RepeatStrings {
             RepeatString.PatternOn -> R.string.repeat_pattern_on
             RepeatString.PatternIn -> R.string.repeat_pattern_in
             RepeatString.PatternCycle -> R.string.repeat_pattern_cycle
+            RepeatString.PatternSeason -> R.string.repeat_pattern_season
             RepeatString.DayOrdinalSt -> R.string.repeat_dayOrdinal_st
             RepeatString.DayOrdinalNd -> R.string.repeat_dayOrdinal_nd
             RepeatString.DayOrdinalRd -> R.string.repeat_dayOrdinal_rd

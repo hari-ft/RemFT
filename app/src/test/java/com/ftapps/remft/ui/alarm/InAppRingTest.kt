@@ -11,6 +11,7 @@ import com.ftapps.remft.domain.alarm.ReminderStatus
 import com.ftapps.remft.domain.tasks.TaskDraft
 import com.ftapps.remft.testing.TestAlarms
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -23,6 +24,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import java.time.Duration
+import kotlin.coroutines.CoroutineContext
 
 @RunWith(AndroidJUnit4::class)
 class InAppRingTest {
@@ -65,7 +67,8 @@ class InAppRingTest {
         alarms.env.workspaceFeed().first { it.reminderId == first.reminderId } to first
     }
 
-    private fun ring(): InAppRing = InAppRing(t!!.env, sweepMs = 50) { FakeFeedback().also { made += it } }
+    private fun ring(main: CoroutineContext = Dispatchers.Main.immediate): InAppRing =
+        InAppRing(t!!.env, main = main, sweepMs = 50) { FakeFeedback().also { made += it } }
 
     private fun posted(id: Int): Notification? =
         t!!.context.getSystemService(NotificationManager::class.java).activeNotifications.firstOrNull { it.id == id }?.notification
@@ -111,7 +114,7 @@ class InAppRingTest {
     @Test
     fun aRingThatGoesAwayBeforeItsSoundStartsNeverPlays() {
         val (alarm, _) = rig()
-        val ring = ring()
+        val ring = ring(main = Dispatchers.Main)
         ring.attach(alarm, volumeOff = false)
         ring.shown(true)
         ring.keepOnly(null)

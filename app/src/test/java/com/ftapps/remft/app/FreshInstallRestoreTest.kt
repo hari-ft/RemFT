@@ -87,13 +87,13 @@ class FreshInstallRestoreTest {
         locksDir = File(dataDir, BackupPaths.LOCKS_FOLDER),
     )
     private val identity = LocalIdentityRepository({ holder.db.identityDao() }, store)
-    private val series = SeriesRepository({ holder.db }, clock, scope)
-    private val tasks = TasksRepository({ holder.db }, identity, store, clock, paths.filesDir, series)
-    private val bin = RecycleBin({ holder.db }, store, paths.filesDir, { identity.resolve().workspaceId }, clock)
+    private val series = SeriesRepository(holder, clock, scope)
+    private val tasks = TasksRepository(holder, identity, store, clock, paths.filesDir, series)
+    private val bin = RecycleBin(holder, store, paths.filesDir, { identity.resolve().workspaceId }, clock)
     private val maintenance = FilesMaintenance(bin, AttachmentStore({ holder.db }, paths.filesDir, bin, clock))
     private val alarmEnv = AlarmEnvironment(
         context = context,
-        database = { holder.db },
+        database = holder,
         identity = identity,
         settings = store,
         tasks = tasks,
@@ -408,7 +408,7 @@ class FreshInstallRestoreTest {
         val coldHolder = DatabaseHolder(context, holder.file)
         try {
             val coldIdentity = LocalIdentityRepository({ coldHolder.db.identityDao() }, store)
-            val coldTasks = TasksRepository({ coldHolder.db }, coldIdentity, store, clock)
+            val coldTasks = TasksRepository(coldHolder, coldIdentity, store, clock)
             val coldSearch = SearchModule.searchRepository(SearchDao { coldHolder.db }, coldIdentity)
             assertEquals(SOURCE_WORKSPACE, coldIdentity.resolve().workspaceId)
             assertTrue(coldTasks.watchInbox().first().any { it.id == added })

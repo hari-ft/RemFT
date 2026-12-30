@@ -4,7 +4,7 @@ import androidx.room.withTransaction
 import com.ftapps.remft.data.alarm.AppLogs
 import com.ftapps.remft.data.bin.BinMapping
 import com.ftapps.remft.data.bin.BinMapping.toBin
-import com.ftapps.remft.data.db.RemftDatabase
+import com.ftapps.remft.data.db.DatabaseSource
 import com.ftapps.remft.data.db.entity.ChecklistItemEntity
 import com.ftapps.remft.data.db.entity.NoteEntity
 import com.ftapps.remft.data.db.entity.SeriesSkipEntity
@@ -46,7 +46,7 @@ import java.time.ZonedDateTime
 data class TaskDetail(val task: Task, val checklist: List<ChecklistItem>)
 
 class TasksRepository(
-    private val database: () -> RemftDatabase,
+    private val database: DatabaseSource,
     private val identity: LocalIdentityRepository,
     private val settings: SettingsStore,
     private val clock: Clock,
@@ -87,24 +87,25 @@ class TasksRepository(
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun watchHome(): Flow<List<Task>> = flow { emit(workspaceId()) }
-        .flatMapLatest { workspace ->
-            dayStarts().flatMapLatest { since -> dao.watchOpen(workspace, UtcText.format(since)) }
+    private fun <T> watchWorkspace(query: (TasksDao, String) -> Flow<T>): Flow<T> =
+        database.watch { db -> flow { emit(workspaceId()) }.flatMapLatest { query(db.tasksDao(), it) } }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun watchHome(): Flow<List<Task>> = watchWorkspace { dao, workspace ->
+        dayStarts().flatMapLatest { since -> dao.watchOpen(workspace, UtcText.format(since)) }
+    }
+        .map { rows -> rows.map(TaskMapping::toDomain) }
+
+    fun watchInbox(): Flow<List<Task>> = watchWorkspace { dao, workspace -> dao.watchInbox(workspace) }
+        .map { rows -> rows.map(TaskMapping::toDomain) }
+
+    fun watchScheduled(): Flow<List<Task>> = watchWorkspace { dao, workspace -> dao.watchScheduled(workspace) }
+        .map { rows -> rows.map(TaskMapping::toDomain) }
+
+    fun watchDetail(id: String): Flow<TaskDetail?> = database.watch { db ->
+        combine(db.tasksDao().watchTask(id), db.tasksDao().watchChecklist(id)) { task, checklist ->
+            task?.let { TaskDetail(TaskMapping.toDomain(it), checklist.map(TaskMapping::toDomain)) }
         }
-        .map { rows -> rows.map(TaskMapping::toDomain) }
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    fun watchInbox(): Flow<List<Task>> = flow { emit(workspaceId()) }
-        .flatMapLatest { dao.watchInbox(it) }
-        .map { rows -> rows.map(TaskMapping::toDomain) }
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    fun watchScheduled(): Flow<List<Task>> = flow { emit(workspaceId()) }
-        .flatMapLatest { dao.watchScheduled(it) }
-        .map { rows -> rows.map(TaskMapping::toDomain) }
-
-    fun watchDetail(id: String): Flow<TaskDetail?> = combine(dao.watchTask(id), dao.watchChecklist(id)) { task, checklist ->
-        task?.let { TaskDetail(TaskMapping.toDomain(it), checklist.map(TaskMapping::toDomain)) }
     }
 
     suspend fun detail(id: String): TaskDetail? {

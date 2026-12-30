@@ -62,7 +62,6 @@ class RepeatEditorTest {
         val editor = RepeatEditor.open(LocalDate.of(2026, 1, 5))
         assertEquals(RepeatPreset.Monthly, editor.activePreset)
         assertEquals(RepeatRule(RepeatFreq.Monthly, byMonthDay = listOf(5)), editor.rule)
-        assertFalse(editor.advanced)
     }
 
     @Test
@@ -86,7 +85,7 @@ class RepeatEditorTest {
 
     @Test
     fun `Quarterly + day 15 saves the 15th of four named months`() {
-        val editor = RepeatEditor.open(LocalDate.of(2026, 2, 10)).applyPreset(RepeatPreset.Quarterly).withMonthDayChoice(15)
+        val editor = RepeatEditor.open(LocalDate.of(2026, 2, 10)).applyPreset(RepeatPreset.Quarterly).withMonthDay(15)
         assertEquals(RepeatPreset.Quarterly, editor.activePreset)
         assertTrue(editor.preview().containsAll(listOf("2026-02-15", "2026-05-15", "2026-08-15")))
         assertEquals("Quarterly on the 15th (Feb, May, Aug, Nov) · no end", say(editor))
@@ -98,7 +97,7 @@ class RepeatEditorTest {
         var editor = RepeatEditor.open(LocalDate.of(2026, 2, 10)).applyPreset(RepeatPreset.Quarterly)
         assertEquals(listOf(listOf(1, 4, 7, 10), listOf(2, 5, 8, 11), listOf(3, 6, 9, 12)), editor.cycleStartChoices)
         assertEquals(2, editor.cycleStartChoice)
-        editor = editor.copy(month = 1).withMonthDayChoice(31)
+        editor = editor.withMonth(1).withMonthDay(31)
         assertEquals(listOf("2026-04-30", "2026-07-31", "2026-10-31", "2027-01-31", "2027-04-30"), editor.preview())
         assertEquals(RepeatRule(RepeatFreq.Monthly, byMonth = listOf(1, 4, 7, 10), byMonthDay = listOf(31)), editor.rule)
         assertEquals(ClampHint.ShortMonths, editor.clampHint)
@@ -109,7 +108,7 @@ class RepeatEditorTest {
         var editor = RepeatEditor.open(LocalDate.of(2026, 2, 10)).applyPreset(RepeatPreset.HalfYearly)
         assertEquals(6, editor.cycleStartChoices.size)
         assertEquals(listOf(2, 8), editor.cycleStartChoices[editor.cycleStartChoice - 1])
-        editor = editor.copy(month = 6)
+        editor = editor.withMonth(6)
         assertEquals(listOf(6, 12), editor.rule.byMonth)
         assertEquals(1, editor.rule.interval)
         assertEquals(listOf(10), editor.rule.byMonthDay)
@@ -119,7 +118,7 @@ class RepeatEditorTest {
     fun `the day survives switching Monthly to Half-yearly`() {
         val editor = RepeatEditor.open(LocalDate.of(2026, 3, 4))
             .applyPreset(RepeatPreset.Monthly)
-            .withMonthDayChoice(-1)
+            .withMonthDay(-1)
             .applyPreset(RepeatPreset.HalfYearly)
         assertTrue("2026-09-30" in editor.preview())
         assertEquals(RepeatRule(RepeatFreq.Monthly, byMonth = listOf(3, 9), byMonthDay = listOf(-1)), editor.rule)
@@ -128,7 +127,7 @@ class RepeatEditorTest {
 
     @Test
     fun `monthly on the 31st previews February on the 28th`() {
-        val editor = RepeatEditor.open(LocalDate.of(2026, 1, 5)).applyPreset(RepeatPreset.Monthly).withMonthDayChoice(31)
+        val editor = RepeatEditor.open(LocalDate.of(2026, 1, 5)).applyPreset(RepeatPreset.Monthly).withMonthDay(31)
         assertTrue("2026-02-28" in editor.preview())
         assertEquals(ClampHint.ShortMonths, editor.clampHint)
     }
@@ -136,7 +135,7 @@ class RepeatEditorTest {
     @Test
     fun `Yearly saves month + day`() {
         val editor = RepeatEditor.open(LocalDate.of(2026, 11, 5)).applyPreset(RepeatPreset.Quarterly)
-            .applyPreset(RepeatPreset.Yearly).copy(month = 3).withMonthDayChoice(15)
+            .applyPreset(RepeatPreset.Yearly).withMonth(3).withMonthDay(15)
         assertEquals("Every year on 15 March · no end", say(editor))
         assertTrue("2027-03-15" in editor.preview())
         assertEquals(RepeatRule(RepeatFreq.Yearly, byMonth = listOf(3), byMonthDay = listOf(15)), editor.rule)
@@ -144,10 +143,10 @@ class RepeatEditorTest {
 
     @Test
     fun `Yearly on 29 February says what happens in other years`() {
-        val editor = RepeatEditor.open(LocalDate.of(2026, 1, 1)).applyPreset(RepeatPreset.Yearly).copy(month = 2).withMonthDayChoice(29)
+        val editor = RepeatEditor.open(LocalDate.of(2026, 1, 1)).applyPreset(RepeatPreset.Yearly).withMonth(2).withMonthDay(29)
         assertEquals(ClampHint.LeapDay, editor.clampHint)
         assertTrue(editor.preview().containsAll(listOf("2026-02-28", "2028-02-29")))
-        assertEquals(ClampHint.ShortMonthYearly, editor.copy(month = 4).withMonthDayChoice(31).clampHint)
+        assertEquals(ClampHint.ShortMonthYearly, editor.withMonth(4).withMonthDay(31).clampHint)
     }
 
     @Test
@@ -155,7 +154,6 @@ class RepeatEditorTest {
         val initial = RepeatRule(RepeatFreq.Monthly, byMonth = listOf(3, 6, 9, 12), byMonthDay = listOf(15), end = RepeatEnd.Count(6))
         val editor = RepeatEditor.open(LocalDate.of(2026, 2, 10), initial)
         assertEquals(RepeatPreset.Quarterly, editor.activePreset)
-        assertFalse(editor.advanced)
         assertEquals(initial, editor.rule)
     }
 
@@ -180,11 +178,10 @@ class RepeatEditorTest {
     }
 
     @Test
-    fun `an existing advanced rule comes back unchanged with Advanced open`() {
+    fun `nth-weekday, after-day and many-weekday rules come back unchanged`() {
         val afterDay = RepeatPatterns.afterDayRule(22, "MO", RepeatEnd.Until("2027-06-30"))
         val editor = RepeatEditor.open(LocalDate.of(2026, 1, 10), afterDay)
         assertEquals(MonthMode.AfterDay, editor.monthMode)
-        assertTrue(editor.advanced)
         assertEquals(afterDay, editor.rule)
         val nth = RepeatRule(RepeatFreq.Monthly, interval = 2, byWeekday = listOf(WeekdayPick("TU", 2)), end = RepeatEnd.Count(10))
         val reopened = RepeatEditor.open(LocalDate.of(2026, 1, 10), nth)
@@ -219,7 +216,6 @@ class RepeatEditorTest {
         val rule = RepeatRule(RepeatFreq.Monthly, interval = 3, basis = RepeatBasis.Completion, end = RepeatEnd.Count(4))
         val editor = RepeatEditor.open(LocalDate.of(2026, 10, 17), rule)
         assertTrue(editor.isAfter)
-        assertTrue(editor.advanced)
         assertEquals(rule, editor.rule)
         assertEquals(RepeatRule(RepeatFreq.Monthly, byMonthDay = listOf(17), end = RepeatEnd.Count(4)), editor.copy(basis = RepeatBasis.Calendar).rule)
     }

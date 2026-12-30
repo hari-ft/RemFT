@@ -14,6 +14,7 @@ enum class RepeatString(val key: String) {
     PatternOn("repeat.pattern.on"),
     PatternIn("repeat.pattern.in"),
     PatternCycle("repeat.pattern.cycle"),
+    PatternSeason("repeat.pattern.season"),
     DayOrdinalSt("repeat.dayOrdinal.st"),
     DayOrdinalNd("repeat.dayOrdinal.nd"),
     DayOrdinalRd("repeat.dayOrdinal.rd"),
