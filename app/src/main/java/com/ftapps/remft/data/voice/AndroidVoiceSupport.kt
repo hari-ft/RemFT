@@ -50,6 +50,11 @@ class AndroidVoiceSupport(private val context: Context) : VoiceSupport {
         return VoiceIntents.GOOGLE_PACKAGE.takeIf { runCatching { packages.queryIntentActivities(intent, 0).isNotEmpty() }.getOrDefault(false) }
     }
 
+    override fun otherVoiceApp(): Boolean = runCatching {
+        packages.queryIntentActivities(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH), 0)
+            .any { it.activityInfo?.packageName != null && it.activityInfo.packageName != VoiceIntents.GOOGLE_PACKAGE }
+    }.getOrDefault(false)
+
     override fun phoneLanguage(): String = Locale.getDefault().toLanguageTag()
 
     override fun onDeviceAvailable(): Boolean? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

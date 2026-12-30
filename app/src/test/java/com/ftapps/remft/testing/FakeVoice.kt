@@ -27,6 +27,7 @@ class FakeVoiceSupport(
         installed = listOf("en-US"),
     ),
     var voiceSettings: Boolean = true,
+    var otherApp: Boolean = false,
     var downloadWorks: Boolean = true,
 ) : VoiceSupport {
     val downloads = mutableListOf<String>()
@@ -38,6 +39,8 @@ class FakeVoiceSupport(
     override fun googleMicAllowed(): Boolean? = mic
 
     override fun recognizerPackage(): String? = VoiceIntents.GOOGLE_PACKAGE.takeIf { google == GoogleAppState.Enabled }
+
+    override fun otherVoiceApp(): Boolean = otherApp
 
     override fun phoneLanguage(): String = phone
 

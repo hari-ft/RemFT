@@ -99,10 +99,12 @@ private fun VoiceDetail.text(): Int = when (this) {
     VoiceDetail.GoogleOk -> R.string.voice_googleOk
     VoiceDetail.GoogleMissing -> R.string.voice_googleMissing
     VoiceDetail.GoogleDisabled -> R.string.voice_googleDisabled
+    VoiceDetail.GoogleNotNeeded -> R.string.voice_googleNotNeeded
     VoiceDetail.MicOk -> R.string.voice_micOk
     VoiceDetail.MicMissing -> R.string.voice_micMissing
     VoiceDetail.MicUnknown -> R.string.voice_micUnknown
     VoiceDetail.MicNeedsGoogle -> R.string.voice_micNeedsGoogle
+    VoiceDetail.MicNotNeeded -> R.string.voice_micNotNeeded
     VoiceDetail.LanguageOk -> R.string.voice_languageOk
     VoiceDetail.LanguageMissing -> R.string.voice_languageMissing
     VoiceDetail.LanguageUnknown -> R.string.voice_languageUnknown

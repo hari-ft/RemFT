@@ -92,6 +92,42 @@ class ShareReceiverActivityTest {
         assertEquals(2, forwarded.clipData!!.itemCount)
     }
 
+    private fun startedWhenRefusing(refused: Set<Uri>, vararg uris: Uri): List<Intent> {
+        val share = Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/png").putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(*uris))
+        val started = mutableListOf<Intent>()
+        ShareReceiverActivity.forward(context, share, readable = { it !in refused }) { target ->
+            val clip = target.clipData
+            val passedOn = (0 until (clip?.itemCount ?: 0)).mapNotNull { clip!!.getItemAt(it).uri }
+            if (passedOn.any { it in refused }) throw SecurityException("no access")
+            started += target
+        }
+        return started
+    }
+
+    @Test
+    fun aRefusedShareStillOpensTheAppSoItCanSayTheFileWasUnreadable() {
+        val target = startedWhenRefusing(setOf(first), first).single()
+        assertEquals(ComponentName(context, MainActivity::class.java), target.component)
+        assertEquals(listOf(first), ShareIntents.parse(target)!!.uris)
+        assertEquals(0, target.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        assertNull(target.clipData!!.getItemAt(0).uri)
+    }
+
+    @Test
+    fun aPartlyRefusedShareKeepsTheReadableFiles() {
+        val target = startedWhenRefusing(setOf(first), first, second).single()
+        assertEquals(listOf(first, second), ShareIntents.parse(target)!!.uris)
+        assertEquals(1, target.clipData!!.itemCount)
+        assertEquals(second, target.clipData!!.getItemAt(0).uri)
+        assertTrue(target.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+    }
+
+    @Test
+    fun anAcceptedShareIsForwardedOnce() {
+        val target = startedWhenRefusing(emptySet(), first, second).single()
+        assertEquals(2, target.clipData!!.itemCount)
+    }
+
     @Test
     fun aTextShareIsForwardedWithoutClipData() {
         val share = Intent(Intent.ACTION_SEND).setType("text/plain")

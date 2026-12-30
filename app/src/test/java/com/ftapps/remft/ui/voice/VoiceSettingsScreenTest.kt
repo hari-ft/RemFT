@@ -164,6 +164,19 @@ class VoiceSettingsScreenTest {
     }
 
     @Test
+    fun aDisabledGoogleAppIsFineWhenAnotherVoiceAppAnswers() {
+        fake.google = GoogleAppState.Disabled
+        fake.mic = false
+        fake.otherApp = true
+        show()
+        state("googleapp").assertTextEquals("OK")
+        detail("googleapp").assertTextEquals("Not needed: another voice typing app on this phone is used instead.")
+        state("googlemic").assertTextEquals("OK")
+        assertEquals(0, count("voice-check-googleapp-fix"))
+        assertEquals(0, count("voice-check-googlemic-fix"))
+    }
+
+    @Test
     fun anUnsupportedLanguageOffersThePickerAndPickingRechecks() {
         runBlocking { tasks.settings.set(SettingKeys.VoiceLanguage.name, "fr-FR") }
         show()

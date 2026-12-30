@@ -47,6 +47,22 @@ class VoiceChecklistTest {
     }
 
     @Test
+    fun theGoogleAppIsNotNeededWhenAnotherVoiceAppAnswers() {
+        listOf(GoogleAppState.Disabled, GoogleAppState.NotInstalled).forEach { state ->
+            val probe = ready.copy(google = state, googleMic = false, otherVoiceApp = true)
+            assertEquals(VoiceCheck(VoiceCheckId.GoogleApp, VoiceState.Ok, VoiceDetail.GoogleNotNeeded), check(probe, VoiceCheckId.GoogleApp))
+            assertEquals(VoiceCheck(VoiceCheckId.GoogleMic, VoiceState.Ok, VoiceDetail.MicNotNeeded), check(probe, VoiceCheckId.GoogleMic))
+        }
+    }
+
+    @Test
+    fun anotherVoiceAppChangesNothingWhileTheGoogleAppIsOn() {
+        val probe = ready.copy(googleMic = false, otherVoiceApp = true)
+        assertEquals(VoiceDetail.GoogleOk, check(probe, VoiceCheckId.GoogleApp).detail)
+        assertEquals(VoiceCheck(VoiceCheckId.GoogleMic, VoiceState.Missing, VoiceDetail.MicMissing, VoiceFix.GoogleAppInfo), check(probe, VoiceCheckId.GoogleMic))
+    }
+
+    @Test
     fun anUnsupportedLanguageAsksForAnotherOne() {
         val probe = ready.copy(language = "fr-FR")
         assertEquals(VoiceCheck(VoiceCheckId.Language, VoiceState.Missing, VoiceDetail.LanguageMissing, VoiceFix.PickLanguage), check(probe, VoiceCheckId.Language))

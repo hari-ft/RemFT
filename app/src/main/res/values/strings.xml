@@ -1063,10 +1063,12 @@
     <string name="voice_googleOk">The Google app is installed and on.</string>
     <string name="voice_googleMissing">The Google app is not installed. Voice typing works best with it.</string>
     <string name="voice_googleDisabled">The Google app is turned off. Turn it on in its App info.</string>
+    <string name="voice_googleNotNeeded">Not needed: another voice typing app on this phone is used instead.</string>
     <string name="voice_micOk">Microphone allowed.</string>
     <string name="voice_micMissing">The Google app isn’t allowed to use the microphone. Allow it in App info › Permissions.</string>
     <string name="voice_micUnknown">Couldn’t check the Google app’s microphone permission. Look in its App info › Permissions.</string>
     <string name="voice_micNeedsGoogle">Can’t check until the Google app is installed.</string>
+    <string name="voice_micNotNeeded">Not needed: the Google app isn’t used for voice typing here.</string>
     <string name="voice_languageOk">{language} works with voice typing.</string>
     <string name="voice_languageMissing">{language} isn’t offered by voice typing. Choose another language.</string>
     <string name="voice_languageUnknown">This phone can’t report which languages voice typing knows (Android 13 and later can). Use Test voice input to try {language}.</string>

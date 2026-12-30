@@ -52,6 +52,7 @@ class VoiceEnvironment(val support: VoiceSupport, private val settings: Settings
             voiceSettings = support.fixIntent(VoiceFix.VoiceSettings) != null,
             internet = support.internetAvailable(),
             buttonsOn = settings.value(SettingKeys.VoiceButtons) != "false",
+            otherVoiceApp = support.otherVoiceApp(),
         )
         offlineState.value = language to VoiceChecklist.offlineReady(probe)
         AppLogs.info("voice.check", VoiceChecklist.build(probe).associate { it.id.name.lowercase() to it.state })

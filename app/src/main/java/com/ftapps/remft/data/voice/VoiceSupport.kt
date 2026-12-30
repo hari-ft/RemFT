@@ -12,8 +12,8 @@ enum class VoiceFix { InstallGoogle, GoogleAppInfo, PickLanguage, DownloadPack, 
 
 enum class VoiceDetail {
     RecognizerOk, RecognizerMissing,
-    GoogleOk, GoogleMissing, GoogleDisabled,
-    MicOk, MicMissing, MicUnknown, MicNeedsGoogle,
+    GoogleOk, GoogleMissing, GoogleDisabled, GoogleNotNeeded,
+    MicOk, MicMissing, MicUnknown, MicNeedsGoogle, MicNotNeeded,
     LanguageOk, LanguageMissing, LanguageUnknown,
     OfflineOk, OfflinePending, OfflineMissing, OfflineUnavailable, OfflineNoOnDevice, OfflineUnknown, OfflineUnknownNoSettings,
     InternetOk, InternetNotNeeded, InternetMissing,
@@ -41,7 +41,10 @@ data class VoiceProbe(
     val voiceSettings: Boolean,
     val internet: Boolean,
     val buttonsOn: Boolean,
-)
+    val otherVoiceApp: Boolean = false,
+) {
+    val worksWithoutGoogle: Boolean get() = google != GoogleAppState.Enabled && otherVoiceApp
+}
 
 interface VoiceSupport {
     fun recognizerAvailable(): Boolean
@@ -51,6 +54,8 @@ interface VoiceSupport {
     fun googleMicAllowed(): Boolean?
 
     fun recognizerPackage(): String?
+
+    fun otherVoiceApp(): Boolean
 
     fun phoneLanguage(): String
 
@@ -113,13 +118,15 @@ object VoiceChecklist {
         VoiceCheck(VoiceCheckId.Recognizer, VoiceState.Missing, VoiceDetail.RecognizerMissing, VoiceFix.InstallGoogle)
     }
 
-    private fun google(probe: VoiceProbe): VoiceCheck = when (probe.google) {
-        GoogleAppState.Enabled -> VoiceCheck(VoiceCheckId.GoogleApp, VoiceState.Ok, VoiceDetail.GoogleOk)
-        GoogleAppState.Disabled -> VoiceCheck(VoiceCheckId.GoogleApp, VoiceState.Missing, VoiceDetail.GoogleDisabled, VoiceFix.GoogleAppInfo)
-        GoogleAppState.NotInstalled -> VoiceCheck(VoiceCheckId.GoogleApp, VoiceState.Missing, VoiceDetail.GoogleMissing, VoiceFix.InstallGoogle)
+    private fun google(probe: VoiceProbe): VoiceCheck = when {
+        probe.google == GoogleAppState.Enabled -> VoiceCheck(VoiceCheckId.GoogleApp, VoiceState.Ok, VoiceDetail.GoogleOk)
+        probe.worksWithoutGoogle -> VoiceCheck(VoiceCheckId.GoogleApp, VoiceState.Ok, VoiceDetail.GoogleNotNeeded)
+        probe.google == GoogleAppState.Disabled -> VoiceCheck(VoiceCheckId.GoogleApp, VoiceState.Missing, VoiceDetail.GoogleDisabled, VoiceFix.GoogleAppInfo)
+        else -> VoiceCheck(VoiceCheckId.GoogleApp, VoiceState.Missing, VoiceDetail.GoogleMissing, VoiceFix.InstallGoogle)
     }
 
     private fun mic(probe: VoiceProbe): VoiceCheck = when {
+        probe.worksWithoutGoogle -> VoiceCheck(VoiceCheckId.GoogleMic, VoiceState.Ok, VoiceDetail.MicNotNeeded)
         probe.google == GoogleAppState.NotInstalled -> VoiceCheck(VoiceCheckId.GoogleMic, VoiceState.Unknown, VoiceDetail.MicNeedsGoogle, VoiceFix.InstallGoogle)
         probe.googleMic == true -> VoiceCheck(VoiceCheckId.GoogleMic, VoiceState.Ok, VoiceDetail.MicOk)
         probe.googleMic == false -> VoiceCheck(VoiceCheckId.GoogleMic, VoiceState.Missing, VoiceDetail.MicMissing, VoiceFix.GoogleAppInfo)
