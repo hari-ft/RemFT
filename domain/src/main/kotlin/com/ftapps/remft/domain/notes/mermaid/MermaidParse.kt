@@ -119,6 +119,12 @@ object MermaidParse {
             .map { it.trimEnd('\r') }
             .filter { it.isNotBlank() && !it.trimStart().startsWith("%%") }
 
+    private fun unquoted(label: String): String {
+        val text = label.trim()
+        val quoted = text.length >= 2 && text.startsWith('"') && text.endsWith('"')
+        return if (quoted) text.substring(1, text.length - 1).trim() else text
+    }
+
     private fun direction(header: String): MermaidDirection {
         val parts = header.split(whitespace)
         val token = if (parts.size > 1) parts[1].uppercase() else "TD"
@@ -132,6 +138,7 @@ object MermaidParse {
 
     private fun parseFlow(header: String, body: List<String>): MermaidChart {
         val nodes = HashMap<String, MermaidNode>()
+        val named = HashSet<String>()
         val order = ArrayList<String>()
         val edges = ArrayList<MermaidEdge>()
 
@@ -141,7 +148,7 @@ object MermaidParse {
             val m = nodeRe.find(text) ?: return null
             val g = m.groups
             val id = g[1]!!.value
-            val label = g[2]?.value ?: g[3]?.value ?: g[4]?.value ?: g[5]?.value ?: g[6]?.value
+            val label = (g[2] ?: g[3] ?: g[4] ?: g[5] ?: g[6])?.let { unquoted(it.value) }
             val shape = when {
                 g[2] != null -> MermaidShape.Circle
                 g[3] != null -> MermaidShape.Stadium
@@ -152,13 +159,14 @@ object MermaidParse {
             }
             val existing = nodes[id]
             if (existing != null) {
-                if (existing.label.isEmpty() && !label.isNullOrEmpty()) {
+                if (!label.isNullOrEmpty() && named.add(id)) {
                     nodes[id] = MermaidNode(id, label, shape)
                 }
                 return nodes[id]
             }
             order.add(id)
-            val node = MermaidNode(id, (label ?: id).trim(), shape)
+            if (!label.isNullOrEmpty()) named.add(id)
+            val node = MermaidNode(id, label ?: id, shape)
             nodes[id] = node
             return node
         }
@@ -201,7 +209,7 @@ object MermaidParse {
                     MermaidEdge(
                         from = fromId,
                         to = target.id,
-                        label = m.groups[2]?.value?.trim(),
+                        label = m.groups[2]?.let { unquoted(it.value) },
                         style = when {
                             op.startsWith("-.") -> MermaidEdgeStyle.Dotted
                             op.startsWith("=") -> MermaidEdgeStyle.Thick

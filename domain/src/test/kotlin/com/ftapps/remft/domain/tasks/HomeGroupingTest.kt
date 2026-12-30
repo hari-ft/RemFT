@@ -76,6 +76,28 @@ class HomeGroupingTest {
     }
 
     @Test
+    fun equalPrioritiesStayInTimeOrderInBothDirections() {
+        val tasks = listOf(
+            task("evening", priority = "medium", dueAt = at(2026, 7, 14, 18)),
+            task("morning", priority = "medium", dueAt = at(2026, 7, 14, 9)),
+            task("urgent", priority = "urgent", dueAt = at(2026, 7, 14, 20)),
+        )
+        assertEquals(listOf("urgent", "morning", "evening"), todayIds(SortState("priority"), tasks))
+        assertEquals(listOf("morning", "evening", "urgent"), todayIds(SortState("priority", descending = false), tasks))
+    }
+
+    @Test
+    fun equalTitlesStayInTimeOrderInBothDirections() {
+        val tasks = listOf(
+            task("evening", title = "Walk", dueAt = at(2026, 7, 14, 18)),
+            task("morning", title = "Walk", dueAt = at(2026, 7, 14, 9)),
+            task("lunch", title = "Cook", dueAt = at(2026, 7, 14, 12)),
+        )
+        assertEquals(listOf("morning", "evening", "lunch"), todayIds(SortState("title"), tasks))
+        assertEquals(listOf("lunch", "morning", "evening"), todayIds(SortState("title", descending = false), tasks))
+    }
+
+    @Test
     fun reversingTheDateOrderReversesIt() {
         val tasks = listOf(task("early", dueAt = at(2026, 7, 14, 9)), task("late", dueAt = at(2026, 7, 14, 18)))
         assertEquals(listOf("early", "late"), todayIds(SortState("date", descending = false), tasks))

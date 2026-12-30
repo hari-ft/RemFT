@@ -1,8 +1,12 @@
 package com.ftapps.remft.ui.alarm
 
 import android.app.Activity
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.content.IntentFilter
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,8 +16,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -21,6 +27,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -103,6 +110,9 @@ fun AlarmRingOverlay(env: AlarmEnvironment, alarm: AlarmInput, missed: Boolean, 
         .collectAsStateWithLifecycle(env.snoozeOrder.takeIf { it.ready }?.current())
     val dateFormat by remember(env) { env.settings.flow(SettingKeys.DateFormat).map<String?, DateFormatId?> { DateFormatId.parse(it) } }
         .collectAsStateWithLifecycle(null)
+    val privateTitles by remember(env) { env.settings.flow(SettingKeys.NotificationPrivacy).map<String?, Boolean?> { it == "true" } }
+        .collectAsStateWithLifecycle(null)
+    val phoneLocked = rememberPhoneLocked()
     val now by produceState(env.clock.instant(), env) {
         while (true) {
             value = env.clock.instant()
@@ -139,7 +149,7 @@ fun AlarmRingOverlay(env: AlarmEnvironment, alarm: AlarmInput, missed: Boolean, 
 
     val actions = remember(alarm, missed) { HostActions(env, alarm, missed, inApp, onOpenTask) }
     AlarmRingScreen(
-        alarm = alarm,
+        alarm = if (phoneLocked && privateTitles != false) alarm.copy(taskTitle = env.texts.privacyTitle) else alarm,
         missed = missed,
         now = now,
         zone = env.clock.zone,
@@ -149,8 +159,38 @@ fun AlarmRingOverlay(env: AlarmEnvironment, alarm: AlarmInput, missed: Boolean, 
         volumeOff = volumeOff,
         actions = actions,
         currentTime = { env.clock.instant() },
-        inputReady = dateFormat != null && snoozeOrder != null,
+        inputReady = dateFormat != null && snoozeOrder != null && privateTitles != null,
     )
+}
+
+@Composable
+private fun rememberPhoneLocked(): Boolean {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val keyguard = remember(context) { context.getSystemService(KeyguardManager::class.java) }
+    var locked by remember(keyguard) { mutableStateOf(keyguard.isKeyguardLocked) }
+    DisposableEffect(context, lifecycle, keyguard) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START || event == Lifecycle.Event.ON_RESUME) locked = keyguard.isKeyguardLocked
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(received: Context, intent: Intent) {
+                locked = intent.action == Intent.ACTION_SCREEN_OFF || keyguard.isKeyguardLocked
+            }
+        }
+        val changes = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        lifecycle.addObserver(observer)
+        ContextCompat.registerReceiver(context, receiver, changes, ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            context.unregisterReceiver(receiver)
+        }
+    }
+    return locked
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

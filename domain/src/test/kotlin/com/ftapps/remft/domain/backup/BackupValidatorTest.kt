@@ -140,8 +140,38 @@ class BackupValidatorTest {
     @Test
     fun aManifestTooLargeToBeOne() {
         val built = buildZip(root, "x")
-        val bad = rewrite(built.zip, File(root, "pad.zip"), { it["pad"] = JsonPrimitive("x".repeat(1024 * 1024)) })
+        val pad = "x".repeat(BackupFormat.MAX_MANIFEST_BYTES.toInt())
+        val bad = rewrite(built.zip, File(root, "pad.zip"), { it["pad"] = JsonPrimitive(pad) })
         assertEquals(BackupErrorCode.NOT_A_BACKUP, refused(bad))
+    }
+
+    private fun manyMirroredFiles(): Map<String, MirrorRef> {
+        val sha = FileOps.sha256Hex("abc".toByteArray())
+        return (1..5_000).associate { n ->
+            "tasks/T$n/photo-$n.jpg" to MirrorRef("ITEM0123456789ABCDEF$n", "Files/Folder $n/Task $n/photo-$n (F$n).jpg", 3, sha)
+        }
+    }
+
+    @Test
+    fun aBackupOfThousandsOfFilesRestores() {
+        val built = buildZip(root, "many", listOnly = manyMirroredFiles())
+        val backup = validate(built.zip)
+        assertEquals(5_000, backup.manifest.listedOnly.size)
+        backup.discard()
+    }
+
+    @Test
+    fun anEarlierBackupWithAnOversizedManifestRestores() {
+        val built = buildZip(root, "many", listOnly = manyMirroredFiles())
+        val spread = built.manifest.toPrettyJson().toByteArray()
+        assertTrue(spread.size > 1024 * 1024)
+        val earlier = rewrite(built.zip, File(root, "earlier.zip")) { list ->
+            list.map { if (it.first == "manifest.json") it.first to spread else it }
+        }
+        val backup = validate(earlier)
+        assertEquals("many", dbContent(backup.dbFile))
+        assertEquals(5_000, backup.manifest.listedOnly.size)
+        backup.discard()
     }
 
     @Test

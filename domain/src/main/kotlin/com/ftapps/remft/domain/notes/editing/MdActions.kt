@@ -23,6 +23,7 @@ enum class MdActionId(val slash: String) {
 
 object MdActions {
     private val fenceLine = Regex("^\\s{0,3}(```|~~~)\\s*[A-Za-z0-9_+-]*\\s*$")
+    private val headingMarker = Regex("^ {0,3}#{1,6}(?:[ \\t]+|$)")
 
     fun apply(id: MdActionId, text: String, start: Int, end: Int, tableHeader: String = "Heading"): MdEdit {
         val s = start.coerceIn(0, text.length)
@@ -37,20 +38,19 @@ object MdActions {
                 val inserted = "[${text.substring(s, e)}]()"
                 MdEdit(text.replaceRange(s, e, inserted), s + inserted.length - 1)
             }
-            MdActionId.H1 -> prefixLines(text, s, e, "# ")
-            MdActionId.H2 -> prefixLines(text, s, e, "## ")
-            MdActionId.H3 -> prefixLines(text, s, e, "### ")
-            MdActionId.Bullet -> prefixLines(text, s, e, "- ")
+            MdActionId.H1 -> changeLines(text, s, e) { asHeading(it, "# ") }
+            MdActionId.H2 -> changeLines(text, s, e) { asHeading(it, "## ") }
+            MdActionId.H3 -> changeLines(text, s, e) { asHeading(it, "### ") }
+            MdActionId.Bullet -> changeLines(text, s, e) { line -> asListItem(line, "- ") { !it.ordered && it.checkbox == null } }
             MdActionId.Numbered -> {
-                val prefixed = prefixLines(text, s, e, "1. ").text
-                val renumbered = MdEditing.renumberOrderedListAt(prefixed, s).text
-                MdEdit(renumbered, (e + 3).coerceAtMost(renumbered.length))
+                val numbered = changeLines(text, s, e) { line -> asListItem(line, "1. ") { it.ordered } }
+                MdEditing.renumberOrderedListAt(numbered.text, numbered.selection)
             }
-            MdActionId.Todo -> prefixLines(text, s, e, "- [ ] ")
-            MdActionId.Quote -> prefixLines(text, s, e, "> ")
+            MdActionId.Todo -> changeLines(text, s, e) { line -> asListItem(line, "- [ ] ") { it.checkbox != null } }
+            MdActionId.Quote -> changeLines(text, s, e) { if (it.startsWith("> ")) it else "> $it" }
             MdActionId.CodeBlock -> fence(text, s, e)
-            MdActionId.Table -> insertBlock(text, e, "| $tableHeader | $tableHeader |\n| --- | --- |\n|  |  |\n")
-            MdActionId.Divider -> insertBlock(text, e, "---\n")
+            MdActionId.Table -> insertBlock(text, e, "| $tableHeader | $tableHeader |\n| --- | --- |\n|  |  |\n", afterBlankLine = true)
+            MdActionId.Divider -> insertBlock(text, e, "---\n", afterBlankLine = true)
         }
     }
 
@@ -60,20 +60,38 @@ object MdActions {
         return MdEdit(text.replaceRange(start, end, inserted), if (selected.isEmpty()) start + left.length else start + inserted.length)
     }
 
-    private fun prefixLines(text: String, start: Int, end: Int, prefix: String): MdEdit {
+    private fun asHeading(line: String, marker: String): String =
+        marker + (MdEditing.parseListItem(line)?.content ?: withoutHeading(line))
+
+    private fun asListItem(line: String, marker: String, alreadyFits: (MdListItem) -> Boolean): String {
+        val item = MdEditing.parseListItem(line) ?: return marker + withoutHeading(line)
+        return if (alreadyFits(item)) line else item.indent + marker + item.content
+    }
+
+    private fun withoutHeading(line: String): String = headingMarker.replaceFirst(line, "")
+
+    private fun changeLines(text: String, start: Int, end: Int, change: (String) -> String): MdEdit {
         val lineStart = if (start == 0) 0 else text.lastIndexOf('\n', start - 1) + 1
         val rawEnd = text.indexOf('\n', end)
         val lineEnd = if (rawEnd < 0) text.length else rawEnd
-        val updated = text.substring(lineStart, lineEnd).split('\n').joinToString("\n") { if (it.startsWith(prefix)) it else "$prefix$it" }
+        val updated = text.substring(lineStart, lineEnd).split('\n').joinToString("\n", transform = change)
         return MdEdit(text.replaceRange(lineStart, lineEnd, updated), lineStart + updated.length)
     }
 
-    private fun insertBlock(text: String, end: Int, block: String): MdEdit {
+    private fun insertBlock(text: String, end: Int, block: String, afterBlankLine: Boolean = false): MdEdit {
         val rawEnd = text.indexOf('\n', end)
-        val at = if (rawEnd < 0) text.length else rawEnd
-        val atLineStart = at == 0 || text[at - 1] == '\n'
-        val inserted = if (atLineStart) block else "\n$block"
-        return MdEdit(text.replaceRange(at, at, inserted), at + inserted.length)
+        val lineEnd = if (rawEnd < 0) text.length else rawEnd
+        val lineStart = text.substring(0, lineEnd).lastIndexOf('\n') + 1
+        val at = if (text.substring(lineStart, lineEnd).isBlank()) lineStart else lineEnd
+        val above = text.substring(0, at)
+        val gap = when {
+            above.isEmpty() -> ""
+            afterBlankLine && above.removeSuffix("\n").substringAfterLast('\n').isNotBlank() -> if (above.endsWith("\n")) "\n" else "\n\n"
+            above.endsWith("\n") -> ""
+            else -> "\n"
+        }
+        val inserted = gap + block
+        return MdEdit(text.replaceRange(at, lineEnd, inserted), at + inserted.length)
     }
 
     private fun fence(text: String, start: Int, end: Int): MdEdit {

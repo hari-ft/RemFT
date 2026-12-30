@@ -7,7 +7,8 @@ data class TextCounts(val words: Int, val characters: Int)
 object NoteText {
     const val MAX_PLAIN_TEXT = 60_000
     const val SNIPPET_LENGTH = 160
-    const val MARKDOWN_MAX_BYTES = 2 * 1024 * 1024
+    const val MARKDOWN_MAX_BYTES = 1536 * 1024
+    const val TITLE_MAX_BYTES = 40_000
 
     private val fencedBackticks = Regex("^```[\\s\\S]*?^```", RegexOption.MULTILINE)
     private val fencedTildes = Regex("^~~~[\\s\\S]*?^~~~", RegexOption.MULTILINE)
@@ -61,7 +62,8 @@ object NoteText {
     private val h1 = Regex("^#\\s+(.+)$")
 
     fun splitMarkdownTitle(markdown: String, fallback: String): TitledMarkdown {
-        val lines = markdown.replace("\r\n", "\n").split('\n')
+        val text = LineEndings.normalised(markdown)
+        val lines = text.split('\n')
         var first = 0
         while (first < lines.size && lines[first].isBlank()) first++
         if (first < lines.size) {
@@ -72,8 +74,26 @@ object NoteText {
                 return TitledMarkdown(match.groupValues[1].trim(), rest.joinToString("\n"))
             }
         }
-        return TitledMarkdown(fallback, markdown)
+        return TitledMarkdown(fallback, text)
     }
+
+    fun utf8Bytes(text: String): Int {
+        var bytes = 0
+        for (char in text) {
+            bytes += when {
+                char.code < 0x80 -> 1
+                char.code < 0x800 || char.isSurrogate() -> 2
+                else -> 3
+            }
+        }
+        return bytes
+    }
+
+    private fun within(text: String, before: String, limit: Int): Boolean =
+        text.length * 3L <= limit || utf8Bytes(text) <= maxOf(limit, utf8Bytes(before))
+
+    fun fits(title: String, markdown: String, titleBefore: String = "", markdownBefore: String = ""): Boolean =
+        within(title, titleBefore, TITLE_MAX_BYTES) && within(markdown, markdownBefore, MARKDOWN_MAX_BYTES)
 
     fun fileStem(name: String): String {
         val dot = name.lastIndexOf('.')

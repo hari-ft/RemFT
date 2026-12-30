@@ -12,6 +12,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.sp
 import com.ftapps.remft.domain.alarm.AlarmInput
 import com.ftapps.remft.domain.alarm.AlarmPlanner
+import com.ftapps.remft.domain.alarm.HeldRing
 import com.ftapps.remft.domain.alarm.ReminderProfile
 import com.ftapps.remft.ui.components.GradientCard
 import com.ftapps.remft.ui.components.MarkedCard
@@ -114,8 +115,14 @@ data class UpcomingUrgent(val alarm: AlarmInput, val at: Instant)
 object UrgentLookAhead {
     val Window: Duration = Duration.ofHours(24)
 
-    fun next(feed: List<AlarmInput>, now: Instant, profile: ReminderProfile, window: Duration = Window): UpcomingUrgent? {
-        val times = AlarmPlanner.plannedRingTimes(feed, profile)
+    fun next(
+        feed: List<AlarmInput>,
+        now: Instant,
+        profile: ReminderProfile,
+        window: Duration = Window,
+        held: Map<HeldRing, Instant> = emptyMap(),
+    ): UpcomingUrgent? {
+        val times = AlarmPlanner.plannedRingTimes(feed, profile, held)
         var best: UpcomingUrgent? = null
         for ((alarm, slots) in times) {
             if (!alarm.urgent) continue
@@ -142,7 +149,7 @@ fun HomeAlarmWarnings(modifier: Modifier = Modifier, hiddenTasks: Set<String> = 
     Column(modifier) {
         status?.let { current ->
             val volumeOff = current.alarmVolumeOff == true &&
-                AlarmRinging.urgentRingAhead(feed, env.clock.instant(), ring.profile)
+                AlarmRinging.urgentRingAhead(feed, env.clock.instant(), ring.profile, ring.held)
             current.support.worstProblem(volumeOff)?.let { AlarmProblemBanner(env, it) }
         }
         if (missed.isNotEmpty()) MissedAlarmCard(env, missed)
@@ -159,8 +166,8 @@ fun HomeUrgentAlarm(onOpenTask: (String) -> Unit = {}, hiddenTasks: Set<String> 
             delay(UPCOMING_REFRESH_MS)
         }
     }
-    val upcoming = remember(ring.feed, ring.profile, now, hiddenTasks) {
-        UrgentLookAhead.next(withoutTasks(ring.feed, hiddenTasks), now, ring.profile)
+    val upcoming = remember(ring.feed, ring.profile, ring.held, now, hiddenTasks) {
+        UrgentLookAhead.next(withoutTasks(ring.feed, hiddenTasks), now, ring.profile, held = ring.held)
     }
     if (upcoming != null) UpcomingUrgentCard(env, upcoming, now, onOpenTask)
 }

@@ -71,7 +71,7 @@ class RecycleBin(
 
     suspend fun keptPaths(): Set<String>? = withContext(Dispatchers.IO) { keptPathsNow() }
 
-    private suspend fun keptPathsNow(): Set<String>? {
+    internal suspend fun keptPathsNow(): Set<String>? {
         val out = mutableSetOf<String>()
         for (raw in dao.trashLocalPaths()) {
             val paths = runCatching { BinPayload.parseLocalPaths(raw) }.getOrNull() ?: return null

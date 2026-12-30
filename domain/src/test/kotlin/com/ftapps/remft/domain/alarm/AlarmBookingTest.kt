@@ -405,6 +405,21 @@ class AlarmBookingTest {
     }
 
     @Test
+    fun theSchedulerPutsTheMovedRingBackWhenTheOtherAlarmIsRemovedBeforeTheirTime() {
+        val at = now.plus(Duration.ofHours(1))
+        val r1 = taskAlarm("R1", Duration.ofHours(1))
+        val r2 = taskAlarm("R2", Duration.ofHours(1))
+        val os = FakeOs()
+        val scheduler = FakeScheduler(os)
+        scheduler.pass(listOf(r1, r2), now)
+        assertEquals(listOf(at, at.plus(Duration.ofMinutes(15))), os.pending.values.map { it.fireAt })
+
+        scheduler.pass(listOf(r2), now.plus(Duration.ofMinutes(10)))
+        assertEquals(listOf(at), os.pending.values.map { it.fireAt })
+        assertEquals(r2.reminderId, os.pending.values.single().reminderId)
+    }
+
+    @Test
     fun aColdStartBooksOnePassUnderTheUsersSettings() {
         val at = now.plus(Duration.ofHours(1))
         val profile = ReminderProfile(slots = listOf(0, 1, 3))

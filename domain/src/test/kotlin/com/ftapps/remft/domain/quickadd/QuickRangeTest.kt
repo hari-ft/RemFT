@@ -1,5 +1,6 @@
 package com.ftapps.remft.domain.quickadd
 
+import com.ftapps.remft.domain.repeat.Recurrence
 import com.ftapps.remft.domain.repeat.RepeatFreq
 import com.ftapps.remft.domain.repeat.RepeatRule
 import com.ftapps.remft.domain.repeat.RepeatSeason
@@ -97,6 +98,76 @@ class QuickRangeTest {
         val options = QuickParseOptions(now = now)
         val kept = QuickAdd.ignoring(text, options, QuickAdd.parse(text, options).chips.single())
         assertNull(kept.repeat)
+        assertEquals(text, kept.title)
+    }
+
+    @Test
+    fun `a repeat until a date starts now and ends that day`() {
+        val untimed = parse("Take medicine every day until 10 jan")
+        assertEquals(QuickRepeatRule(QuickRepeatFreq.Daily, end = QuickRepeatEnd.Until("2027-01-10")), untimed.repeat)
+        assertEquals(LocalDateTime.of(2026, 12, 30, 13, 27), untimed.dueAt)
+        assertEquals("Take medicine", untimed.title)
+        assertEquals(listOf(QuickTokenKind.Repeat), untimed.chips.map { it.kind })
+
+        val timePassed = parse("x every day 9am until 10 jan")
+        assertEquals(LocalDateTime.of(2026, 12, 31, 9, 0), timePassed.dueAt)
+        val days = Recurrence.expand(RepeatRule.fromJson(timePassed.repeat!!.toJson())!!, anchor = "2026-12-31")
+        assertEquals(11, days.size)
+        assertEquals("2027-01-10", days.last())
+    }
+
+    @Test
+    fun `until works with every kind of repeat and in any order`() {
+        val weekly = parse("Gym every monday till 31/01 6pm")
+        assertEquals(QuickRepeatEnd.Until("2027-01-31"), weekly.repeat?.end)
+        assertEquals(LocalDateTime.of(2027, 1, 4, 18, 0), weekly.dueAt)
+        val monthly = parse("Pay rent every month until 10 jun")
+        assertEquals(QuickRepeatRule(QuickRepeatFreq.Monthly, end = QuickRepeatEnd.Until("2027-06-10")), monthly.repeat)
+        assertEquals(LocalDateTime.of(2026, 12, 30, 13, 27), monthly.dueAt)
+        val first = parse("until 10 jan every day 2pm Take medicine")
+        assertEquals(QuickRepeatEnd.Until("2027-01-10"), first.repeat?.end)
+        assertEquals(LocalDateTime.of(2026, 12, 30, 14, 0), first.dueAt)
+        assertEquals("Take medicine", first.title)
+    }
+
+    @Test
+    fun `a typed start date is kept next to until`() {
+        val tomorrow = parse("tomorrow 2pm Take medicine every day until 10 jan")
+        assertEquals(LocalDateTime.of(2026, 12, 31, 14, 0), tomorrow.dueAt)
+        assertEquals(QuickRepeatEnd.Until("2027-01-10"), tomorrow.repeat?.end)
+        assertEquals("Take medicine", tomorrow.title)
+        assertEquals(listOf(QuickTokenKind.Due, QuickTokenKind.Repeat), tomorrow.chips.map { it.kind })
+        val monthly = parse("Rent every month 2pm from 15 jan until 20 mar")
+        assertEquals(LocalDateTime.of(2027, 1, 15, 14, 0), monthly.dueAt)
+        assertEquals(QuickRepeatEnd.Until("2027-03-20"), monthly.repeat?.end)
+    }
+
+    @Test
+    fun `until todays weekday means next week once the time has passed`() {
+        val passed = parse("Walk every day 9am until wednesday")
+        assertEquals(LocalDateTime.of(2026, 12, 31, 9, 0), passed.dueAt)
+        assertEquals(QuickRepeatEnd.Until("2027-01-06"), passed.repeat?.end)
+        val ahead = parse("Walk every day 6pm until wednesday")
+        assertEquals(LocalDateTime.of(2026, 12, 30, 18, 0), ahead.dueAt)
+        assertEquals(QuickRepeatEnd.Until("2026-12-30"), ahead.repeat?.end)
+    }
+
+    @Test
+    fun `until without a repeat stays a deadline`() {
+        val parsed = parse("Send the form until 10 jan 9am")
+        assertNull(parsed.repeat)
+        assertEquals(LocalDateTime.of(2027, 1, 10, 9, 0), parsed.dueAt)
+        assertEquals("Send the form", parsed.title)
+        assertEquals(listOf(QuickTokenKind.Due), parsed.chips.map { it.kind })
+    }
+
+    @Test
+    fun `keeping a repeat until a date as text brings all its words back`() {
+        val text = "Take medicine every day 9am until 10 jan"
+        val options = QuickParseOptions(now = now)
+        val kept = QuickAdd.ignoring(text, options, QuickAdd.parse(text, options).chips.single())
+        assertNull(kept.repeat)
+        assertNull(kept.dueAt)
         assertEquals(text, kept.title)
     }
 }

@@ -121,8 +121,9 @@ object AlarmRinging {
         alarms: List<AlarmInput>,
         now: Instant,
         profile: ReminderProfile = ReminderProfile.Factory,
+        held: Map<HeldRing, Instant> = emptyMap(),
     ): Boolean {
-        val times = AlarmPlanner.plannedRingTimes(alarms, profile)
+        val times = AlarmPlanner.plannedRingTimes(alarms, profile, held)
         return times.entries.any { (alarm, slots) -> alarm.urgent && slots.any { it.isAfter(now) } }
     }
 

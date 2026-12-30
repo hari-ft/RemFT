@@ -183,7 +183,7 @@ class VoiceInputTest {
         registry.replyWith("ask about the loan")
         compose.onNodeWithTag("voice-task-notes").performClick()
         compose.onNodeWithTag("task-sheet-description").assert(hasText("ask about the loan"))
-        assertEquals(listOf("Speak the title", "Speak the notes"), registry.launched.map { it.getStringExtra(RecognizerIntent.EXTRA_PROMPT) })
+        assertEquals(listOf("Speak the title", "Speak the description"), registry.launched.map { it.getStringExtra(RecognizerIntent.EXTRA_PROMPT) })
     }
 
     @Test

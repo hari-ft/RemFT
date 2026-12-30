@@ -26,6 +26,7 @@ data class RingState(
     val profile: ReminderProfile = ReminderProfile.Factory,
     val decided: Boolean = false,
     val loaded: Long = 0,
+    val held: Map<HeldRing, Instant> = emptyMap(),
 )
 
 class AlarmRingController(private val env: AlarmEnvironment) {
@@ -58,7 +59,10 @@ class AlarmRingController(private val env: AlarmEnvironment) {
             started = true
         }
         env.scope.launch {
-            withTimeoutOrNull(DECIDE_TIMEOUT_MS) { runCatching { reload() } }
+            withTimeoutOrNull(DECIDE_TIMEOUT_MS) {
+                runCatching { DirectBootAlarms.settle(env) }
+                runCatching { reload() }
+            }
             if (!mutable.value.decided) mutable.value = mutable.value.copy(decided = true)
             val changes = merge(
                 env.database.watch { it.invalidationTracker.createFlow("tasks", "reminders", emitInitialState = false) }
@@ -78,10 +82,11 @@ class AlarmRingController(private val env: AlarmEnvironment) {
         try {
             val alarms = env.workspaceFeed()
             val raw = env.settings.get(SettingKeys.ReminderProfile.name)
+            val kept = env.scheduler.heldRings()
             synchronized(lock) {
                 feed = alarms
                 profile = ReminderProfile.parse(raw)
-                held = env.scheduler.held.value
+                held = kept
             }
         } finally {
             synchronized(lock) { loads++ }
@@ -143,7 +148,7 @@ class AlarmRingController(private val env: AlarmEnvironment) {
             if (nextRealert != null && (wake == null || nextRealert.isBefore(wake))) wake = nextRealert
             AlarmRinging.liveWindowEnds(feed, now, times)?.let { ends -> if (wake == null || ends.isBefore(wake)) wake = ends }
             val missed = AlarmRinging.missedAlarms(feed, now, profile = profile, held = held)
-            next = RingState(ringing, missed, feed, profile, decided = true, loaded = loads)
+            next = RingState(ringing, missed, feed, profile, decided = true, loaded = loads, held = held)
             mutable.value = next
             val at = wake
             if (at != null) {

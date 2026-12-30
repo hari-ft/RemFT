@@ -131,74 +131,82 @@ private fun ViewerContent(ids: MutableList<String>, initial: Int, env: FilesEnvi
             val id = ids.getOrNull(page) ?: return@HorizontalPager
             ViewerPage(id, env, active = page == pager.currentPage, onZoomChanged = { if (page == pager.currentPage) zoomed = it })
         }
-        Row(
+        Column(
             Modifier
                 .fillMaxWidth()
                 .background(Brush.verticalGradient(listOf(scheme.scrim.copy(alpha = 0.72f), scheme.scrim.copy(alpha = 0f))))
                 .statusBarsPadding()
                 .padding(start = Space.x2, end = Space.x2, top = Space.x2, bottom = Space.x6),
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            RoundIconButton(
-                Icons.Outlined.Close,
-                stringResource(R.string.files_viewerClose),
-                onClick = onClose,
-                container = RemftTheme.tonal.level2.copy(alpha = 0.85f),
-                content = ink,
-                modifier = Modifier.testTag("viewer-close"),
-            )
-            Column(Modifier.weight(1f).padding(horizontal = Space.x2)) {
-                Text(
-                    current?.name ?: stringResource(R.string.file_mediaUnavailable),
-                    color = ink,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("viewer-title"),
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RoundIconButton(
+                    Icons.Outlined.Close,
+                    stringResource(R.string.files_viewerClose),
+                    onClick = onClose,
+                    container = RemftTheme.tonal.level2.copy(alpha = 0.85f),
+                    content = ink,
+                    modifier = Modifier.testTag("viewer-close"),
                 )
-                current?.let { row ->
-                    OneDriveNameLine(row.localPath, env, tag = "viewer-onedrive-name", itemTag = "viewer-onedrive-item")
-                }
-                if (ids.size > 1) {
+                Column(Modifier.weight(1f).padding(horizontal = Space.x2)) {
                     Text(
-                        stringResource(R.string.file_viewerCounter).fill(*counterArgs),
-                        color = inkSoft,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.semantics { contentDescription = position }.testTag("viewer-counter"),
+                        current?.name ?: stringResource(R.string.file_mediaUnavailable),
+                        color = ink,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("viewer-title"),
                     )
-                }
-            }
-            RemftIconButton(
-                icon = Icons.AutoMirrored.Outlined.OpenInNew,
-                label = stringResource(R.string.file_openDownload),
-                onClick = {
-                    val row = current ?: return@RemftIconButton
-                    scope.launch {
-                        val outcome = FileOpener.open(context, env, row) { onMessage(fetching) }
-                        FileOpener.messageOf(outcome)?.let { onMessage(resources.getString(it)) }
+                    if (ids.size > 1) {
+                        Text(
+                            stringResource(R.string.file_viewerCounter).fill(*counterArgs),
+                            color = inkSoft,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.semantics { contentDescription = position }.testTag("viewer-counter"),
+                        )
                     }
-                },
-                enabled = current != null,
-                modifier = Modifier.testTag("viewer-open"),
-                tint = ink,
-            )
-            RemftIconButton(
-                icon = Icons.Outlined.Share,
-                label = stringResource(R.string.sharesave_share),
-                onClick = { current?.let(exporter::share) },
-                enabled = current != null,
-                modifier = Modifier.testTag("viewer-share"),
-                tint = ink,
-            )
-            RemftIconButton(
-                icon = Icons.Outlined.SaveAlt,
-                label = stringResource(SaveTarget.of(current?.mime ?: "image/*").label),
-                onClick = { current?.let(exporter::save) },
-                enabled = current != null,
-                modifier = Modifier.testTag("viewer-save"),
-                tint = ink,
-            )
-            RemftIconButton(icon = Icons.Outlined.DeleteOutline, label = stringResource(R.string.common_delete), onClick = { confirm = current }, enabled = current != null, modifier = Modifier.testTag("viewer-delete"), tint = ink)
+                }
+                RemftIconButton(
+                    icon = Icons.AutoMirrored.Outlined.OpenInNew,
+                    label = stringResource(R.string.file_openDownload),
+                    onClick = {
+                        val row = current ?: return@RemftIconButton
+                        scope.launch {
+                            val outcome = FileOpener.open(context, env, row) { onMessage(fetching) }
+                            FileOpener.messageOf(outcome)?.let { onMessage(resources.getString(it)) }
+                        }
+                    },
+                    enabled = current != null,
+                    modifier = Modifier.testTag("viewer-open"),
+                    tint = ink,
+                )
+                RemftIconButton(
+                    icon = Icons.Outlined.Share,
+                    label = stringResource(R.string.sharesave_share),
+                    onClick = { current?.let(exporter::share) },
+                    enabled = current != null,
+                    modifier = Modifier.testTag("viewer-share"),
+                    tint = ink,
+                )
+                RemftIconButton(
+                    icon = Icons.Outlined.SaveAlt,
+                    label = stringResource(SaveTarget.of(current?.mime ?: "image/*").label),
+                    onClick = { current?.let(exporter::save) },
+                    enabled = current != null,
+                    modifier = Modifier.testTag("viewer-save"),
+                    tint = ink,
+                )
+                RemftIconButton(icon = Icons.Outlined.DeleteOutline, label = stringResource(R.string.common_delete), onClick = { confirm = current }, enabled = current != null, modifier = Modifier.testTag("viewer-delete"), tint = ink)
+            }
+            current?.let { row ->
+                OneDriveNameLine(
+                    row.localPath,
+                    env,
+                    Modifier.padding(horizontal = Space.x2, vertical = Space.x1),
+                    tag = "viewer-onedrive-name",
+                    itemTag = "viewer-onedrive-item",
+                    maxLines = 2,
+                )
+            }
         }
     }
     confirm?.let { row ->

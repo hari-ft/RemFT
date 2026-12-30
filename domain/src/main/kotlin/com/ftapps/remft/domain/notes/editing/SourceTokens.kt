@@ -17,14 +17,21 @@ object SourceTokens {
     private val list = Regex("^(\\s*(?:[-*+]|\\d+[.)])\\s+(?:\\[[ xX]\\]\\s+)?)")
     private val rule = Regex("^\\s{0,3}([-*_])\\s*(?:\\1\\s*){2,}$")
     private val inline = Regex(
-        "(?<img>!\\[[^\\]\\n]*\\]\\([^)\\n]*\\))" +
-            "|(?<link>\\[[^\\]\\n]*\\]\\([^)\\n]*\\))" +
-            "|(?<code>`[^`\\n]+`)" +
-            "|(?<bold>\\*\\*[^\\n]+?\\*\\*|__[^\\n]+?__)" +
-            "|(?<strike>~~[^\\n]+?~~)" +
-            "|(?<mark>==[^\\n]+?==)" +
-            "|(?<italic>\\*[^*\\n]+?\\*|_[^_\\n]+?_)",
+        "(!\\[[^\\]\\n]*\\]\\([^)\\n]*\\))" +
+            "|(\\[[^\\]\\n]*\\]\\([^)\\n]*\\))" +
+            "|(`[^`\\n]+`)" +
+            "|(\\*\\*[^\\n]+?\\*\\*|__[^\\n]+?__)" +
+            "|(~~[^\\n]+?~~)" +
+            "|(==[^\\n]+?==)" +
+            "|(\\*[^*\\n]+?\\*|_[^_\\n]+?_)",
     )
+
+    private const val IMAGE_GROUP = 1
+    private const val LINK_GROUP = 2
+    private const val CODE_GROUP = 3
+    private const val BOLD_GROUP = 4
+    private const val STRIKE_GROUP = 5
+    private const val MARK_GROUP = 6
 
     const val LARGE_TEXT = 200_000
     const val WINDOW_RADIUS = 40_000
@@ -63,8 +70,8 @@ object SourceTokens {
                 }
                 val groups = m.groups
                 when {
-                    groups["img"] != null || groups["link"] != null -> {
-                        val open = if (groups["img"] != null) 2 else 1
+                    groups[IMAGE_GROUP] != null || groups[LINK_GROUP] != null -> {
+                        val open = if (groups[IMAGE_GROUP] != null) 2 else 1
                         val tail = text.indexOf("](", mStart + open)
                         if (tail == -1 || tail >= mEnd) {
                             emit(mStart, mEnd, MdTokenKind.Marker)
@@ -74,10 +81,10 @@ object SourceTokens {
                             emit(tail, mEnd, MdTokenKind.Marker)
                         }
                     }
-                    groups["code"] != null -> wrapped(1, 1, MdTokenKind.Code)
-                    groups["bold"] != null -> wrapped(2, 2, MdTokenKind.Bold)
-                    groups["strike"] != null -> wrapped(2, 2, MdTokenKind.Strike)
-                    groups["mark"] != null -> wrapped(2, 2, MdTokenKind.Mark)
+                    groups[CODE_GROUP] != null -> wrapped(1, 1, MdTokenKind.Code)
+                    groups[BOLD_GROUP] != null -> wrapped(2, 2, MdTokenKind.Bold)
+                    groups[STRIKE_GROUP] != null -> wrapped(2, 2, MdTokenKind.Strike)
+                    groups[MARK_GROUP] != null -> wrapped(2, 2, MdTokenKind.Mark)
                     else -> wrapped(1, 1, MdTokenKind.Italic)
                 }
                 cursor = mEnd

@@ -48,7 +48,7 @@ object SeriesEdits {
         description = patch.description?.let { Edit(it.value) },
         priority = patch.priority?.let { Edit(it) },
         isUrgent = patch.isUrgent?.let { Edit(it) },
-        requiresAcknowledgement = patch.requiresAcknowledgement?.let { Edit(it) },
+        requiresAcknowledgement = (patch.requiresAcknowledgement ?: true.takeIf { patch.isUrgent == true })?.let { Edit(it) },
         dueAt = patch.dueAt?.let { Edit(it.value) },
         remindAt = patch.remindAt?.let { Edit(it.value) },
     )

@@ -233,6 +233,33 @@ class BackupRoundTripTest {
     }
 
     @Test
+    fun aStartingRestoreStopsTheRunningOneDriveJobAndCarriesOn() = runBlocking {
+        rig.seed()
+        val before = rig.dump()
+        val built = rig.service().build()
+        val locks = WorkLocks(rig.paths.locksDir, 4242L)
+        val work = locks.tryAcquire(WorkLockNames.ONEDRIVE_WORK)!!
+        var keptOutNewWork = false
+        val service = BackupService(
+            paths = rig.paths,
+            holder = rig.holder,
+            store = rig.store,
+            locks = { locks },
+            appVersion = "1.1.1",
+            restoreLockWait = java.time.Duration.ofSeconds(5),
+            stopOneDriveWork = {
+                keptOutNewWork = locks.isHeld(WorkLockNames.RESTORE)
+                work.release()
+            },
+        )
+        service.restore(service.validate(built.zip.inputStream()))
+        assertTrue(keptOutNewWork)
+        rig.holder.reopenAfterRestore()
+        assertEquals(before, rig.dump())
+        assertFalse(locks.isHeld(WorkLockNames.ONEDRIVE_WORK))
+    }
+
+    @Test
     fun aDatabaseThatDoesNotCloseInTimeStopsTheRestoreBeforeTheSwap() = runBlocking {
         rig.seed()
         val built = rig.service().build()

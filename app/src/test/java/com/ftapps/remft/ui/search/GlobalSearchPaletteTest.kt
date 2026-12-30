@@ -3,8 +3,12 @@ package com.ftapps.remft.ui.search
 import android.os.Looper
 import android.view.KeyEvent
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.longClick
@@ -12,13 +16,22 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.ftapps.remft.domain.search.GlobalSearchKind
 import com.ftapps.remft.domain.search.SearchRecent
+import com.ftapps.remft.domain.settings.DateFormatId
 import com.ftapps.remft.domain.tasks.TaskDraft
+import com.ftapps.remft.domain.time.DateFormats
+import com.ftapps.remft.testing.TestFiles
 import com.ftapps.remft.testing.TestSearch
 import com.ftapps.remft.testing.TestTasks
+import com.ftapps.remft.ui.files.FilesEnvironment
+import com.ftapps.remft.ui.files.LocalFilesEnvironment
 import com.ftapps.remft.ui.shell.AppShell
+import com.ftapps.remft.ui.shell.NoteRoute
 import com.ftapps.remft.ui.tasks.LocalTasksEnvironment
 import com.ftapps.remft.ui.tasks.onAllNodesWithTagCount
 import com.ftapps.remft.ui.tasks.onAllNodesWithTextCount
@@ -34,18 +47,24 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Instant
 
 @RunWith(AndroidJUnit4::class)
 class GlobalSearchPaletteTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private val tasks = TestTasks()
+    private val rig = TestFiles()
+    private val tasks: TestTasks = rig.tasks
     private val search = TestSearch(tasks)
+    private var showing by mutableStateOf(true)
+    private lateinit var nav: NavHostController
 
     @After
     fun tearDown() {
-        tasks.close()
+        showing = false
+        runCatching { compose.waitForIdle() }
+        rig.close()
     }
 
     private fun create(draft: TaskDraft): String = runBlocking { tasks.repository.create(draft) }
@@ -55,13 +74,17 @@ class GlobalSearchPaletteTest {
         condition()
     }
 
-    private fun showShell() {
+    private fun showShell(files: FilesEnvironment? = null) {
         compose.setContent {
             RemftTheme {
                 CompositionLocalProvider(
                     LocalTasksEnvironment provides tasks.environment,
                     LocalSearchEnvironment provides search.environment,
-                ) { AppShell() }
+                    LocalFilesEnvironment provides files,
+                ) {
+                    nav = rememberNavController()
+                    if (showing) AppShell(nav)
+                }
             }
         }
     }
@@ -148,6 +171,86 @@ class GlobalSearchPaletteTest {
         waitFor { compose.onAllNodesWithTagCount("global-search-dialog") == 1 }
         assertEquals(0, compose.onAllNodesWithTagCount("global-search-fullscreen"))
         assertEquals(1, compose.onAllNodesWithTextCount("Tip: Ctrl+K opens this from anywhere."))
+    }
+
+    @Test
+    fun tasksWithTheSameNameAreToldApartByTheirDueDates() {
+        runBlocking { tasks.settings.set("remft_date_format", "iso") }
+        val days = listOf("2026-11-25T05:00:00Z", "2026-11-26T05:00:00Z").map(Instant::parse)
+        val ids = days.map { create(TaskDraft(title = "Water plants", dueAt = it)) }
+        val undated = create(TaskDraft(title = "Water plants later"))
+        val dates = days.map { DateFormats.short(it.atZone(tasks.clock.zone).toLocalDateTime(), DateFormatId.parse("iso")) }
+        assertEquals(2, dates.toSet().size)
+        showShell()
+        compose.onNodeWithTag("global-search-button").performClick()
+        waitFor { compose.onAllNodesWithTagCount("global-search-field") == 1 }
+        compose.onNodeWithTag("global-search-field").performTextInput("water")
+        waitFor { ids.all { compose.onAllNodesWithTagCount("global-search-task-$it") == 1 } }
+        ids.forEachIndexed { index, id -> compose.onNodeWithTag("global-search-task-$id").assertTextContains(dates[index]) }
+        compose.onNodeWithTag("global-search-task-$undated").assertTextContains("Water plants later")
+    }
+
+    @Test
+    fun choosingAFileShowsItInItsFolder() {
+        val folder = runBlocking { rig.files.createFolder("Receipts", null) }
+        val file = rig.add("bill.txt", folderId = folder)
+        showShell(rig.environment)
+        compose.onNodeWithTag("global-search-button").performClick()
+        waitFor { compose.onAllNodesWithTagCount("global-search-field") == 1 }
+        compose.onNodeWithTag("global-search-field").performTextInput("bill")
+        waitFor { compose.onAllNodesWithTagCount("global-search-file-$file") == 1 }
+        compose.onNodeWithTag("global-search-file-$file").performClick()
+        waitFor { compose.onAllNodesWithTagCount("file-row-$file") == 1 }
+        assertEquals(1, compose.onAllNodesWithTagCount("crumb-$folder"))
+        assertFalse(search.environment.palette.isOpen.value)
+    }
+
+    @Test
+    fun aNoteChosenWhileAnotherIsOpenGetsItsOwnScreen() {
+        showShell()
+        compose.waitForIdle()
+        val open = { id: String ->
+            compose.runOnUiThread { nav.openNoteFromSearch(id) }
+            compose.waitForIdle()
+        }
+        val stack = {
+            compose.runOnUiThread<List<String?>> {
+                listOf(nav.previousBackStackEntry, nav.currentBackStackEntry).map { it?.toRoute<NoteRoute>()?.id }
+            }
+        }
+        open("n1")
+        open("n2")
+        assertEquals(listOf("n1", "n2"), stack())
+        open("n2")
+        assertEquals(listOf("n1", "n2"), stack())
+    }
+
+    @Test
+    fun theTypedSearchSurvivesRecreation() {
+        val restorer = StateRestorationTester(compose)
+        restorer.setContent {
+            RemftTheme {
+                CompositionLocalProvider(LocalTasksEnvironment provides tasks.environment) {
+                    if (showing) GlobalSearchPalette(search.environment, wide = false, onDismiss = {}, onChoose = {})
+                }
+            }
+        }
+        waitFor { compose.onAllNodesWithTagCount("global-search-field") == 1 }
+        compose.onNodeWithTag("global-search-field").performTextInput("passport")
+        compose.waitForIdle()
+        restorer.emulateSavedInstanceStateRestore()
+        waitFor { compose.onAllNodesWithTagCount("global-search-field") == 1 }
+        compose.onNodeWithTag("global-search-field").assertTextContains("passport")
+    }
+
+    @Test
+    @Config(qualifiers = "w804dp-h360dp-land")
+    fun aPhoneOnItsSideGetsTheWholeScreenForResults() {
+        showShell()
+        compose.runOnUiThread { search.environment.palette.open() }
+        waitFor { compose.onAllNodesWithTagCount("global-search-fullscreen") == 1 }
+        assertEquals(0, compose.onAllNodesWithTagCount("global-search-dialog"))
+        assertEquals(0, compose.onAllNodesWithTagCount("global-search-count"))
     }
 
     @Test

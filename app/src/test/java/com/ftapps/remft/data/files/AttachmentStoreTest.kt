@@ -1,8 +1,10 @@
 package com.ftapps.remft.data.files
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.ftapps.remft.data.bin.RecycleBin
 import com.ftapps.remft.domain.Ulid
 import com.ftapps.remft.domain.tasks.TaskDraft
+import com.ftapps.remft.testing.HookedDatabase
 import com.ftapps.remft.testing.TestFiles
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -17,6 +19,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.io.InputStream
 import java.time.Duration
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 class AttachmentStoreTest {
@@ -184,6 +187,29 @@ class AttachmentStoreTest {
         assertTrue(fresh.exists())
         assertTrue(File(r.dir, "$live.txt").exists())
         assertTrue(File(r.dir, "$binned.txt").exists())
+    }
+
+    @Test
+    fun aFileBinnedWhileTheSweepRunsKeepsItsBytes() = runBlocking {
+        val r = open()
+        r.add("live.txt")
+        val moving = r.add("moving.txt")
+        val bytes = File(r.dir, "$moving.txt").apply { setLastModified(r.clock.millis() - Duration.ofMinutes(11).toMillis()) }
+        val binning = Thread { runBlocking { r.attachments.delete(moving) } }
+        val calls = AtomicInteger()
+        val database = HookedDatabase(r.holder) {
+            if (calls.incrementAndGet() == 2) {
+                binning.start()
+                binning.join(1000)
+            }
+        }
+        val bin = RecycleBin(database, r.settings, r.dir, { r.workspace }, r.clock)
+
+        AttachmentStore(database, r.dir, bin, r.clock).sweepOrphans()
+        binning.join(10_000)
+
+        assertEquals(1, r.query("SELECT id FROM trash_items").size)
+        assertTrue(bytes.exists())
     }
 
     @Test

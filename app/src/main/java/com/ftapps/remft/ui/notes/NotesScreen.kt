@@ -1,6 +1,5 @@
 package com.ftapps.remft.ui.notes
 
-import com.ftapps.remft.ui.theme.Sizes
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -23,7 +22,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
@@ -39,7 +37,6 @@ import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -49,10 +46,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,7 +57,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
@@ -81,13 +73,15 @@ import com.ftapps.remft.ui.components.ChipTone
 import com.ftapps.remft.ui.components.MarkedCard
 import com.ftapps.remft.ui.components.PreviewSurface
 import com.ftapps.remft.ui.components.RemftIconButton
-import com.ftapps.remft.ui.components.RoundIconButton
+import com.ftapps.remft.ui.components.RemftTopBar
 import com.ftapps.remft.ui.components.SquareFab
 import com.ftapps.remft.ui.components.StatusChip
 import com.ftapps.remft.ui.empty.EmptyIllustration
 import com.ftapps.remft.ui.empty.IllustratedEmptyState
 import com.ftapps.remft.ui.empty.IllustratedErrorState
 import com.ftapps.remft.ui.notes.export.NoteExportFormat
+import com.ftapps.remft.ui.search.SearchTopBar
+import com.ftapps.remft.ui.shell.fabListBottomPadding
 import com.ftapps.remft.ui.tasks.SwipeToReveal
 import com.ftapps.remft.ui.theme.MarkedShapes
 import com.ftapps.remft.ui.theme.RemftTheme
@@ -100,7 +94,6 @@ fun formatNoteDate(text: String?, format: DateFormatId): String {
     return DateFormats.date(instant.atZone(ZoneId.systemDefault()).toLocalDateTime(), format)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NotesScreen(
     viewModel: NotesViewModel,
@@ -149,70 +142,34 @@ fun NotesScreen(
             )
         },
         topBar = {
-            TopAppBar(
-                title = {
-                    if (searching) {
-                        TextField(
-                            value = query.search,
-                            onValueChange = viewModel::setSearch,
-                            placeholder = { Text(stringResource(R.string.note_searchHint), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                            singleLine = true,
-                            shape = MarkedShapes.pill,
-                            textStyle = MaterialTheme.typography.bodyLarge,
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = RemftTheme.tonal.level2,
-                                unfocusedContainerColor = RemftTheme.tonal.level2,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent,
-                                focusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unfocusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            ),
-                            modifier = Modifier.fillMaxWidth().padding(end = Space.x2).testTag("notes-search"),
+            if (searching) {
+                SearchTopBar(
+                    query = query.search,
+                    onQueryChange = viewModel::setSearch,
+                    hint = stringResource(R.string.note_searchHint),
+                    tag = "notes-search",
+                    closeLabel = stringResource(R.string.notes_closeSearch),
+                    onClose = closeSearch,
+                )
+            } else {
+                RemftTopBar(
+                    title = stringResource(R.string.nav_notes),
+                    actions = {
+                        RemftIconButton(icon = Icons.Outlined.Search, label = stringResource(R.string.common_search), onClick = { searching = true }, modifier = Modifier.testTag("notes-search-open"))
+                        SortMenu(
+                            sortField = sort.field,
+                            viewMode = viewMode,
+                            onSelect = viewModel::selectSort,
+                            onReverse = viewModel::reverseSort,
+                            onViewMode = viewModel::setViewMode,
                         )
-                    } else {
-                        Text(
-                            stringResource(R.string.nav_notes),
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.W700),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
-                navigationIcon = {
-                    if (searching) {
-                        RemftIconButton(label = stringResource(R.string.notes_closeSearch), onClick = closeSearch) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.notes_closeSearch)) }
-                    }
-                },
-                actions = {
-                    if (!searching) {
-                        RoundIconButton(
-                            Icons.Outlined.Search,
-                            stringResource(R.string.common_search),
-                            onClick = { searching = true },
-                            modifier = Modifier.testTag("notes-search-open"),
-                        )
-                    }
-                    SortMenu(
-                        sortField = sort.field,
-                        viewMode = viewMode,
-                        onSelect = viewModel::selectSort,
-                        onReverse = viewModel::reverseSort,
-                        onViewMode = viewModel::setViewMode,
-                    )
-                    ExternalMenu(onEditExternal, onImport, onOpenRecent, recents)
-                    RemftIconButton(label = stringResource(R.string.shell_settingsTooltip), onClick = onOpenSettings, modifier = Modifier.testTag("open-settings")) {
-                        Icon(Icons.Outlined.Settings, contentDescription = stringResource(R.string.shell_settingsTooltip))
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = Color.Transparent,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    titleContentColor = MaterialTheme.colorScheme.onBackground,
-                ),
-            )
+                        ExternalMenu(onEditExternal, onImport, onOpenRecent, recents)
+                        RemftIconButton(label = stringResource(R.string.shell_settingsTooltip), onClick = onOpenSettings, modifier = Modifier.testTag("open-settings")) {
+                            Icon(Icons.Outlined.Settings, contentDescription = stringResource(R.string.shell_settingsTooltip))
+                        }
+                    },
+                )
+            }
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
@@ -241,17 +198,23 @@ fun NotesScreen(
                     )
                 }
             }
-            val listPadding = PaddingValues(start = Space.x4, end = Space.x4, top = Space.x2, bottom = bottomPadding + Sizes.fab + Space.x5)
+            val listPadding = PaddingValues(start = Space.x4, end = Space.x4, top = Space.x2, bottom = fabListBottomPadding(bottomPadding))
             when (val current = state) {
                 NotesListState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 NotesListState.Failed -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { IllustratedErrorState(onRetry = viewModel::retry) }
                 is NotesListState.Ready -> if (current.notes.isEmpty()) {
-                    val archived = query.filter == NotesFilter.Archived
+                    val sought = query.search.trim()
+                    val (title, body) = when {
+                        sought.isNotEmpty() -> R.string.home_searchEmptyTitle to R.string.home_searchEmptyBody
+                        query.filter == NotesFilter.Archived -> R.string.note_archiveEmpty to R.string.note_archivedHere
+                        query.filter == NotesFilter.Pinned -> R.string.notes_pinnedEmpty to R.string.notes_pinnedEmptyBody
+                        else -> R.string.note_empty to R.string.note_captureFirst
+                    }
                     Box(Modifier.fillMaxSize().padding(bottom = bottomPadding), contentAlignment = Alignment.Center) {
                         IllustratedEmptyState(
                             EmptyIllustration.Notes,
-                            stringResource(if (archived) R.string.note_archiveEmpty else R.string.note_empty),
-                            stringResource(if (archived) R.string.note_archivedHere else R.string.note_captureFirst),
+                            stringResource(title),
+                            stringResource(body).fill("query" to sought),
                             Modifier.testTag("notes-empty"),
                         )
                     }
@@ -359,19 +322,15 @@ private fun NoteCard(note: NoteRow, dateFormat: DateFormatId, actions: NoteRowAc
 @Composable
 private fun NoteCardContent(note: NoteRow, edited: String, actions: NoteRowActions, modifier: Modifier = Modifier) {
     MarkedCard(modifier.aspectRatio(3f / 4f), onClick = { actions.open(note) }) {
-        Column(Modifier.fillMaxSize().padding(start = Space.x4, end = Space.x1, bottom = Space.x3, top = Space.x1)) {
-            Row(verticalAlignment = Alignment.Top) {
-                Text(
-                    note.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(top = Space.x3),
-                )
-                PinButton(note, actions)
-                NoteMenu(note, actions)
-            }
+        Column(Modifier.fillMaxSize().padding(start = Space.x4, end = Space.x1, top = Space.x3)) {
+            Text(
+                note.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(end = Space.x3),
+            )
             Text(
                 note.snippet,
                 style = MaterialTheme.typography.bodyMedium,
@@ -381,6 +340,10 @@ private fun NoteCardContent(note: NoteRow, edited: String, actions: NoteRowActio
             )
             Spacer(Modifier.height(Space.x2))
             StatusChip(edited, ChipTone.Note)
+            Row(Modifier.align(Alignment.End)) {
+                PinButton(note, actions)
+                NoteMenu(note, actions)
+            }
         }
     }
 }

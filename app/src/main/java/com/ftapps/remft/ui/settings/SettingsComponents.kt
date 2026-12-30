@@ -61,7 +61,8 @@ enum class SettingsTone { Brand, Success, Warning, Danger, Neutral }
 
 private val IconCircle = 30.dp
 private val RowStart = Space.x4
-private val DividerInset = RowStart + IconCircle + Space.x4
+private val IconGap = Space.x3
+internal val DividerInset = RowStart + IconCircle + IconGap
 
 @Composable
 fun SettingsCard(content: @Composable () -> Unit) {
@@ -217,7 +218,7 @@ fun SettingsItem(
     ) {
         if (icon != null) {
             SettingsIcon(icon, tone)
-            Spacer(Modifier.width(Space.x3))
+            Spacer(Modifier.width(IconGap))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, color = titleColor)

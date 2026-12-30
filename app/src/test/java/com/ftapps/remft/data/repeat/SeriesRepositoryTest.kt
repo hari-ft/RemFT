@@ -196,6 +196,19 @@ class SeriesRepositoryTest {
     }
 
     @Test
+    fun turningUrgentOnForSeveralMakesEachOfThemRingUntilAnswered() = runBlocking {
+        for (scope in listOf(EditScope.Future, EditScope.All)) {
+            val (id, _) = startSeries(weekly)
+            t.repository.update(id, TaskPatch(isUrgent = true), scope)
+            val seriesId = t.query("SELECT series_id FROM tasks WHERE id = '$id'").single()["series_id"]!!
+            val rows = occurrences(seriesId)
+            assertTrue(scope.wire, rows.size > 1)
+            assertTrue(scope.wire, rows.all { it["is_urgent"] == "1" && it["requires_acknowledgement"] == "1" })
+            assertTrue(scope.wire, t.series.byId(seriesId)!!.template.requiresAcknowledgement)
+        }
+    }
+
+    @Test
     fun editScopeFutureSplitsTheSeries() = runBlocking {
         val (_, seriesId) = startSeries(weekly)
         val rows = occurrences(seriesId)

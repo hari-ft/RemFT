@@ -90,7 +90,6 @@ import com.ftapps.remft.ui.components.PriorityChip
 import com.ftapps.remft.ui.components.RemftIconButton
 import com.ftapps.remft.ui.components.RemftListRow
 import com.ftapps.remft.ui.components.RepeatChip
-import com.ftapps.remft.ui.components.RoundIconButton
 import com.ftapps.remft.ui.components.SquareFab
 import com.ftapps.remft.ui.empty.EmptyIllustration
 import com.ftapps.remft.ui.empty.IllustratedEmptyState
@@ -500,7 +499,7 @@ private fun HomePreviewContent() {
     Box(Modifier.fillMaxSize().background(RemftTheme.tonal.level0)) {
         Column {
             NameMarkTopBar {
-                RoundIconButton(Icons.Outlined.Search, "Search", onClick = {})
+                RemftIconButton(Icons.Outlined.Search, "Search", onClick = {}, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Column(Modifier.padding(horizontal = Space.x4)) {
                 HomeHeader(listOf("Sunday, 22 Nov", "Sun, 22 Nov", "22 Nov"), "4 things today")

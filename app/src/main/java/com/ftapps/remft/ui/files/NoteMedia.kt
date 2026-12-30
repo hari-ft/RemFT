@@ -14,6 +14,7 @@ import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,6 +35,23 @@ object NoteAttachments {
         val target = UploadTarget(env.files.workspace(), "note", noteId)
         val id = env.uploads.upload(target, pick, wantsLink = true) ?: return null
         return FileLinks.markdown(id, pick.name, pick.resolvedMime)
+    }
+
+    suspend fun storeAll(
+        env: FilesEnvironment,
+        noteId: String,
+        picks: List<PickedFile>,
+        onStored: (String) -> Unit,
+        onFailed: (UploadJob?) -> Unit,
+    ) {
+        val target = UploadTarget(env.files.workspace(), "note", noteId)
+        env.uploads.uploadLinked(target, picks) { localId, pick, fileId ->
+            if (fileId != null) {
+                onStored(FileLinks.markdown(fileId, pick.name, pick.resolvedMime))
+            } else {
+                onFailed(env.uploads.jobs.value.firstOrNull { it.localId == localId })
+            }
+        }
     }
 
     fun appendLink(text: String, link: String): MdEdit {
@@ -76,15 +94,9 @@ fun NoteMediaButtons(ensureNote: suspend () -> String?, onInsert: (String) -> Un
         onPicked = { picks ->
             scope.launch {
                 val noteId = ensureNote() ?: return@launch
-                picks.forEach { pick ->
-                    val markdown = NoteAttachments.store(env, noteId, pick)
-                    if (markdown != null) {
-                        onInsert(markdown)
-                    } else {
-                        val failed = env.uploads.jobs.value.lastOrNull { it.target.targetId == noteId && it.name == pick.name }
-                        onMessage(if (failed?.errorCode == "FILE_TOO_LARGE") tooLarge else uploadFailed)
-                        failed?.let { env.uploads.dismiss(it.localId) }
-                    }
+                NoteAttachments.storeAll(env, noteId, picks, onStored = onInsert) { failed ->
+                    onMessage(if (failed?.errorCode == "FILE_TOO_LARGE") tooLarge else uploadFailed)
+                    failed?.let { env.uploads.dismiss(it.localId) }
                 }
             }
         },
@@ -111,7 +123,11 @@ fun PendingNoteLinks(noteId: String?, onLink: (String) -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NoteAttachmentsSheet(noteId: String, onDismiss: () -> Unit, launcher: AttachLauncher? = null, onMessage: (String) -> Unit) {
-    RemftBottomSheet(onDismissRequest = onDismiss, modifier = Modifier.testTag("note-attachments-sheet")) {
+    RemftBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        modifier = Modifier.testTag("note-attachments-sheet"),
+    ) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = Space.x4, vertical = Space.x2)) {
             Text(stringResource(R.string.task_attachments), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = Space.x3))
             AttachmentsSection("note", noteId, onMessage, launcher = launcher)

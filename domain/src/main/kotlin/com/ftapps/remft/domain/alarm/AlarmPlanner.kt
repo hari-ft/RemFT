@@ -22,7 +22,7 @@ data class PlannedNotification(
     val soundName: String? = null,
 )
 
-data class HeldRing(val reminderId: String, val slot: Int, val planned: Long)
+data class HeldRing(val reminderId: String, val slot: Int, val planned: Long, val fired: Boolean = false)
 
 data class AlarmPayload(
     val taskId: String,
@@ -34,6 +34,8 @@ data class AlarmPayload(
     val fireAt: Long?,
     val base: Long? = null,
 )
+
+private class BookedRing(val ring: HeldRing, val at: Instant, val base: Instant?)
 
 private class Ring(
     val alarm: AlarmInput,
@@ -184,7 +186,7 @@ class AlarmPlanner(private val texts: AlarmTexts) {
             val reminderId = payload.reminderId ?: return false
             val alarm = alarms.firstOrNull { it.reminderId == reminderId } ?: return false
             if (!ReminderStatus.isActive(alarm.status)) return false
-            if (payload.at != null && payload.at != alarm.remindAt) return false
+            if (payload.at != null && payload.at.toEpochMilli() != alarm.remindAt.toEpochMilli()) return false
             val base = payload.base
             if (base != null) return base == alarm.fireAt.toEpochMilli()
             val planned = payload.planned ?: return true
@@ -197,25 +199,30 @@ class AlarmPlanner(private val texts: AlarmTexts) {
             return reminderId == null || parsed.reminderId == reminderId
         }
 
-        fun heldRingsFromPayloads(payloads: Iterable<String?>, now: Instant): Map<HeldRing, Instant> {
-            val held = LinkedHashMap<HeldRing, Instant>()
-            for (raw in payloads) {
-                if (raw == null) continue
-                val decoded = try {
-                    json.parseToJsonElement(raw)
-                } catch (error: Exception) {
-                    continue
-                }
-                if (decoded !is JsonObject) continue
-                val reminderId = stringField(decoded, "reminderId") ?: continue
-                val slot = intField(decoded, "chainIndex") ?: continue
-                val planned = intField(decoded, "planned") ?: continue
-                val fireAt = intField(decoded, "fireAt") ?: continue
-                val at = Instant.ofEpochMilli(fireAt)
-                if (!at.isAfter(now)) continue
-                held[HeldRing(reminderId, slot.toInt(), planned)] = at
-            }
-            return held
+        fun heldRingsFromPayloads(payloads: Iterable<String?>, now: Instant): Map<HeldRing, Instant> =
+            bookedRings(payloads)
+                .filter { it.at.isAfter(now) && (it.base == null || !it.base.isAfter(now)) }
+                .associate { it.ring to it.at }
+
+        fun firedRingsFromPayloads(payloads: Iterable<String?>, now: Instant): Map<HeldRing, Instant> {
+            val oldest = now.minus(AlarmRinging.MissedLookBack)
+            return bookedRings(payloads)
+                .filter { !it.at.isAfter(now) && it.at.isAfter(oldest) }
+                .sortedBy { it.at }
+                .associate { it.ring.copy(fired = true) to it.at }
+        }
+
+        private fun bookedRings(payloads: Iterable<String?>): List<BookedRing> = payloads.mapNotNull { raw ->
+            val decoded = raw?.let { runCatching { json.parseToJsonElement(it) }.getOrNull() } as? JsonObject ?: return@mapNotNull null
+            val reminderId = stringField(decoded, "reminderId") ?: return@mapNotNull null
+            val slot = intField(decoded, "chainIndex") ?: return@mapNotNull null
+            val planned = intField(decoded, "planned") ?: return@mapNotNull null
+            val fireAt = intField(decoded, "fireAt") ?: return@mapNotNull null
+            BookedRing(
+                ring = HeldRing(reminderId, slot.toInt(), planned),
+                at = Instant.ofEpochMilli(fireAt),
+                base = intField(decoded, "base")?.let(Instant::ofEpochMilli),
+            )
         }
 
         fun parsePayload(raw: String?): AlarmPayload? {
@@ -357,8 +364,13 @@ class AlarmPlanner(private val texts: AlarmTexts) {
         private fun applyHeld(rings: List<Ring>, held: Map<HeldRing, Instant>) {
             if (held.isEmpty()) return
             for (ring in rings) {
+                val rangAt = held[ring.heldKey.copy(fired = true)]
                 val at = held[ring.heldKey]
-                if (at != null && at.isAfter(ring.fireAt)) ring.heldAt = at
+                if (rangAt != null) {
+                    ring.heldAt = rangAt
+                } else if (at != null && at.isAfter(ring.fireAt)) {
+                    ring.heldAt = at
+                }
             }
         }
 

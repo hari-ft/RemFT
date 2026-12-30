@@ -43,7 +43,11 @@ class AlarmEnvironment(
     val store = AlarmStore(database, tasks, clock)
     val pending = PendingAlarms(File(File(filesDir, PendingAlarms.DIRECTORY), PendingAlarms.FILE_NAME))
     val sounds = AlarmSoundStore(context, database, clock, filesDir)
-    val scheduler = AlarmScheduler(identity, settings, store, gateway, pending, log, appLog, sounds, planner, clock, ready, mirror, texts)
+    private val readyAndSettled: suspend () -> Unit = {
+        ready()
+        DirectBootAlarms.settle(this)
+    }
+    val scheduler = AlarmScheduler(identity, settings, store, gateway, pending, log, appLog, sounds, planner, clock, readyAndSettled, mirror, texts)
     val silencer = AlarmSilencer(settings, store, gateway, planner, { scheduler }, log)
     val actions = AlarmActionHandler(settings, store, scheduler, silencer, gateway, log, appLog, clock)
     val ring = AlarmRingController(this)

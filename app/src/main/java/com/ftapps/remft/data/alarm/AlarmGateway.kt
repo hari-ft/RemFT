@@ -22,6 +22,7 @@ import com.ftapps.remft.domain.alarm.AlarmSounds
 import com.ftapps.remft.domain.alarm.ButtonLabel
 import com.ftapps.remft.domain.alarm.NotificationActions
 import com.ftapps.remft.domain.alarm.NotificationButton
+import com.ftapps.remft.domain.alarm.NotificationIds
 import com.ftapps.remft.domain.alarm.PlannedNotification
 import com.ftapps.remft.domain.alarm.SnoozePresets
 import com.ftapps.remft.domain.tasks.DeepLinks
@@ -40,6 +41,8 @@ interface AlarmGateway {
     fun shownIds(): Set<Int>
 
     fun shownPayloads(): Map<Int, String?>
+
+    fun shownRings(): Map<Int, String?>
 
     fun showMissed(notification: PlannedNotification)
 
@@ -106,6 +109,12 @@ class AndroidAlarmGateway(
         notificationManager.activeNotifications.associate { it.id to it.notification.extras?.getString(EXTRA_PAYLOAD) }
     }.getOrDefault(emptyMap())
 
+    override fun shownRings(): Map<Int, String?> = runCatching {
+        notificationManager.activeNotifications
+            .filter { NotificationIds.isRing(it.id) && it.notification.extras?.getBoolean(EXTRA_MISSED) != true }
+            .associate { it.id to it.notification.extras?.getString(EXTRA_PAYLOAD) }
+    }.getOrDefault(emptyMap())
+
     @SuppressLint("MissingPermission")
     override fun showMissed(notification: PlannedNotification) {
         ensureChannel(context, false, AlarmNotifications.missedSound(notification))
@@ -135,6 +144,7 @@ class AndroidAlarmGateway(
         const val EXTRA_ACTION = "remft.actionId"
         const val EXTRA_PAYLOAD = "remft.payload"
         const val EXTRA_TAPPED = "remft.tapped"
+        const val EXTRA_MISSED = "remft.missed"
 
         private val json = Json { ignoreUnknownKeys = true }
 
@@ -248,7 +258,12 @@ object AlarmNotifications {
             .setAutoCancel(!insistent || test)
             .setOngoing(false)
             .setContentIntent(AndroidAlarmGateway.contentIntent(context, notification))
-            .addExtras(Bundle().apply { putString(AndroidAlarmGateway.EXTRA_PAYLOAD, notification.payload) })
+            .addExtras(
+                Bundle().apply {
+                    putString(AndroidAlarmGateway.EXTRA_PAYLOAD, notification.payload)
+                    putBoolean(AndroidAlarmGateway.EXTRA_MISSED, missed)
+                },
+            )
         if (missed) builder.setSubText(context.getString(R.string.almed_missed_subtext))
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) legacySound(context, builder, insistent, if (missed) missedSound(notification) else notification.soundName)
         if (insistent && fullScreen) builder.setFullScreenIntent(AndroidAlarmGateway.fullScreenIntent(context, notification), true)

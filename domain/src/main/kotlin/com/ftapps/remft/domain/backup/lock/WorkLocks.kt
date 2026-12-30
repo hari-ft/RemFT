@@ -1,6 +1,7 @@
 package com.ftapps.remft.domain.backup.lock
 
 import com.ftapps.remft.domain.backup.BackupLog
+import com.ftapps.remft.domain.backup.FileOps
 import com.ftapps.remft.domain.backup.JsonText
 import com.ftapps.remft.domain.time.UtcText
 import kotlinx.serialization.json.JsonObject
@@ -9,7 +10,6 @@ import kotlinx.serialization.json.put
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
-import java.nio.file.Files
 import java.security.SecureRandom
 import java.time.Duration
 import java.time.Instant
@@ -87,10 +87,7 @@ class WorkLocks(
         val file = fileOf(name)
         val token = pid.toString() + "_" + (random.nextInt().toLong() and 0xffffffffL).toString(36)
         repeat(2) {
-            try {
-                Files.createDirectories(dir.toPath())
-                Files.createFile(file.toPath())
-            } catch (_: IOException) {
+            if (!create(file)) {
                 val owner = readOwner(file)
                 if (!isStale(owner, file)) return null
                 val again = readOwner(file)
@@ -106,6 +103,13 @@ class WorkLocks(
             return hold
         }
         return null
+    }
+
+    private fun create(file: File): Boolean = try {
+        FileOps.ensureDir(dir)
+        file.createNewFile()
+    } catch (_: IOException) {
+        false
     }
 
     fun acquire(name: String, wait: Duration, poll: Duration = Duration.ofMillis(250)): WorkLockHold? {
@@ -146,8 +150,9 @@ class WorkLocks(
         }
     }
 
-    fun beginRestore(wait: Duration = Duration.ofSeconds(45)): WorkLockHold {
+    fun beginRestore(wait: Duration = Duration.ofSeconds(45), onRestoreHeld: () -> Unit = {}): WorkLockHold {
         val hold = acquire(WorkLockNames.RESTORE, wait) ?: throw BackgroundWorkBusy()
+        onRestoreHeld()
         if (!waitUntilFree(WorkLockNames.HEADLESS_TURN, wait)) {
             hold.release()
             log.warn("restore.background_busy")
@@ -180,13 +185,8 @@ class WorkLocks(
 
     internal fun delete(file: File) {
         repeat(20) {
-            try {
-                Files.deleteIfExists(file.toPath())
-                return
-            } catch (_: IOException) {
-                if (!file.exists()) return
-                sleeper(25)
-            }
+            if (file.delete() || !file.exists()) return
+            sleeper(25)
         }
     }
 }

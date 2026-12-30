@@ -29,6 +29,9 @@ object FindReplace {
         return hits
     }
 
+    fun indexFrom(haystack: String, needle: String, caret: Int): Int =
+        matches(haystack, needle).indexOfFirst { it >= caret }.coerceAtLeast(0)
+
     fun replaceAll(haystack: String, needle: String, replacement: String): String {
         val hits = matches(haystack, needle)
         if (hits.isEmpty()) return haystack

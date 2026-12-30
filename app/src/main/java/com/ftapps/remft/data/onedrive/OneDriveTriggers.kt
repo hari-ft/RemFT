@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -38,6 +39,8 @@ class OneDriveTriggers(
     private var observing = false
     private var pending: Job? = null
     private var mirrorPending: Job? = null
+    private var mirrorRunning = false
+    private var mirrorAgain = false
     private var slotTimer: Job? = null
 
     private val changes = MirrorChangeWatch { scope.launch { if (store.get(SettingKeys.OneDriveOn.name) == OneDriveAuth.TRUE) mirrorSoon() } }
@@ -79,6 +82,8 @@ class OneDriveTriggers(
 
     fun afterSettingsChanged() {
         scope.launch {
+            runCatching { if (!turn.mirrorUploadsOn()) turn.stopRunning() }
+                .onFailure { if (it !is CancellationException) AndroidBackupLog.warn("autobackup.onedrive_state_failed", it) }
             turn.planWake()
             armSlotTimer()
         }
@@ -119,13 +124,35 @@ class OneDriveTriggers(
 
     fun mirrorSoon() {
         synchronized(this) {
+            if (mirrorRunning) {
+                mirrorAgain = true
+                return
+            }
             mirrorPending?.cancel()
             mirrorPending = scope.launch {
                 delay(mirrorDelay.toMillis())
-                if (holder.isRestoring) return@launch
-                runCatching { turn.catchUpMirror() }.onFailure { if (it !is CancellationException) AndroidBackupLog.warn("mirror.catch_up_failed", it) }
+                synchronized(this@OneDriveTriggers) {
+                    if (!isActive) return@launch
+                    mirrorRunning = true
+                }
+                var lockWasBusy = false
+                try {
+                    lockWasBusy = !holder.isRestoring && turn.catchUpMirror() == MirrorSyncOutcome.Busy
+                } catch (e: Exception) {
+                    if (e !is CancellationException) AndroidBackupLog.warn("mirror.catch_up_failed", e)
+                } finally {
+                    if (mirrorFinished() || lockWasBusy) mirrorSoon()
+                }
             }
         }
+    }
+
+    private fun mirrorFinished(): Boolean = synchronized(this) {
+        val again = mirrorAgain
+        mirrorRunning = false
+        mirrorAgain = false
+        mirrorPending = null
+        again
     }
 
     companion object {

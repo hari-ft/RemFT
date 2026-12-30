@@ -84,6 +84,7 @@ fun HomeQuickAdd(hint: String, prefillDue: () -> LocalDateTime?, modifier: Modif
         tag = "home-quick-add",
         onSubmit = { raw, parsed -> vm.submitFromHome(raw, parsed, prefillDue(), onFailed) },
         modifier = modifier,
+        selectedDay = prefillDue()?.toLocalDate(),
     )
     pending?.let { current ->
         DeadlineDialog(

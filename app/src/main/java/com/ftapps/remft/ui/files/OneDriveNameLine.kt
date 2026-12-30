@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import com.ftapps.remft.R
 import com.ftapps.remft.data.files.OneDriveName
 import com.ftapps.remft.data.files.OneDriveNames
@@ -25,6 +26,7 @@ fun OneDriveNameLine(
     label: String? = null,
     tag: String = "file-onedrive-name",
     itemTag: String = "file-onedrive-item",
+    maxLines: Int = Int.MAX_VALUE,
 ) {
     val names = env.oneDriveNames
     val state by remember(names, localPath) { names?.watch(localPath) ?: flowOf(null) }.collectAsState(null)
@@ -50,6 +52,8 @@ fun OneDriveNameLine(
                 text,
                 style = MaterialTheme.typography.bodySmall,
                 color = if (current is OneDriveName.Missing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = maxLines,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag(tag),
             )
             if (itemId != null) {

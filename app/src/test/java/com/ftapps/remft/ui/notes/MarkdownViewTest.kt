@@ -35,6 +35,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextDecoration
 
 @RunWith(AndroidJUnit4::class)
 class MarkdownViewTest {
@@ -65,6 +67,19 @@ class MarkdownViewTest {
         assertEquals(2, marks.size)
         assertEquals(listOf(ToggleableState.On, ToggleableState.Off), marks.map { it.config.getOrNull(SemanticsProperties.ToggleableState) })
         assertEquals(listOf(null, null), marks.map { it.config.getOrNull(SemanticsActions.OnClick) })
+    }
+
+    private fun isStruck(text: String): Boolean {
+        val results = mutableListOf<TextLayoutResult>()
+        val node = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+        node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
+        return results.single().layoutInput.style.textDecoration == TextDecoration.LineThrough
+    }
+
+    @Test
+    fun onlyTheTickedItemIsStruckThroughNotWhatIsInsideIt() {
+        render("- [x] Parent\n  - [ ] Child\n  - [x] Finished child\n  - Detail\n- [ ] Next")
+        assertEquals(listOf("Parent", "Finished child"), listOf("Parent", "Child", "Finished child", "Detail", "Next").filter(::isStruck))
     }
 
     @Test

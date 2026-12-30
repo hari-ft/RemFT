@@ -37,18 +37,12 @@ object HomeGrouping {
                 else -> ta.compareTo(tb)
             }
         }
-        val byPriority = Comparator<Task> { a, b ->
-            val byRank = TaskSort.priorityRank(a.priority).compareTo(TaskSort.priorityRank(b.priority))
-            if (byRank != 0) byRank else chronologically.compare(a, b)
-        }
-        val byTitle = Comparator<Task> { a, b ->
-            val byKey = TaskSort.titleKey(a.title).compareTo(TaskSort.titleKey(b.title))
-            if (byKey != 0) byKey else chronologically.compare(a, b)
-        }
+        val byPriority = compareBy<Task> { TaskSort.priorityRank(it.priority) }
+        val byTitle = compareBy<Task> { TaskSort.titleKey(it.title) }
         val chosen = when {
             sort == null -> chronologically
-            sort.id == "priority" -> sort.comparator(byPriority)
-            sort.id == "title" -> sort.comparator(byTitle)
+            sort.id == "priority" -> sort.comparator(byPriority).then(chronologically)
+            sort.id == "title" -> sort.comparator(byTitle).then(chronologically)
             sort.id == "date" -> sort.comparator(chronologically)
             else -> chronologically
         }

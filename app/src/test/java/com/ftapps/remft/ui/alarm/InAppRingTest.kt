@@ -147,6 +147,68 @@ class InAppRingTest {
     }
 
     @Test
+    fun aRingScreenThatClosesWithoutAnAnswerHandsTheAlarmBackToItsNotification() {
+        val (alarm, first) = rig()
+        val ring = ring()
+        ring.attach(alarm, volumeOff = false)
+        ring.shown(true)
+        waitUntil { made.single().state.value.playing && posted(first.id) == null }
+
+        ring.keepOnly(null)
+        waitUntil { posted(first.id) != null }
+        val restored = posted(first.id)!!
+        assertEquals("Acknowledge", restored.actions.first().title.toString())
+        assertTrue(restored.flags and Notification.FLAG_INSISTENT != 0)
+        idleFor(200)
+        assertNotNull(posted(first.id))
+        assertTrue(!made.single().state.value.playing)
+        assertNull(ring.ringingKey)
+    }
+
+    @Test
+    fun aRingAnsweredSomewhereElseStaysQuietWhenItsScreenCloses() {
+        val (alarm, first) = rig()
+        val ring = ring()
+        ring.attach(alarm, volumeOff = false)
+        ring.shown(true)
+        waitUntil { made.single().state.value.playing && posted(first.id) == null }
+
+        runBlocking { t!!.env.store.acknowledge(alarm.reminderId, alarm.remindAt) }
+        ring.keepOnly(null)
+        idleFor(400)
+        assertNull(posted(first.id))
+    }
+
+    @Test
+    fun aRingTheScreenNeverTookOverIsNotPostedAgain() {
+        val (alarm, first) = rig()
+        val ring = ring()
+        ring.attach(alarm, volumeOff = false)
+        t!!.env.gateway.cancelShown(first.id)
+        ring.keepOnly(null)
+        idleFor(400)
+        assertNull(posted(first.id))
+    }
+
+    @Test
+    fun anUnansweredRingReplacedByALaterOneIsHandedBackToItsNotification() {
+        val (alarm, first) = rig()
+        val rent = runBlocking {
+            t!!.tasks.repository.create(TaskDraft(title = "Pay the rent", remindAt = t!!.clock.instant().plus(Duration.ofMinutes(2)), isUrgent = true))
+        }
+        val ring = ring()
+        ring.attach(alarm, volumeOff = false)
+        ring.shown(true)
+        waitUntil { made.single().state.value.playing && posted(first.id) == null }
+
+        t!!.clock.advance(Duration.ofMinutes(2))
+        val later = runBlocking { t!!.env.workspaceFeed().first { it.taskId == rent } }
+        ring.attach(later, volumeOff = false)
+        waitUntil { posted(first.id) != null }
+        assertEquals(InAppRing.keyOf(later), ring.ringingKey)
+    }
+
+    @Test
     fun anAnswerFinishesEvenWhenTheRingScreenGoesAwayMidway() {
         val (alarm, first) = rig()
         val ring = ring()

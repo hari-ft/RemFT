@@ -214,8 +214,8 @@ class AttachmentStore(
     suspend fun sweepOrphans(): SweepResult = withContext(Dispatchers.IO) {
         if (!directory.isDirectory) return@withContext SweepResult(0, 0, 0)
         val youngAfter = clock.millis() - orphanGrace.toMillis()
-        val kept = bin.keptPaths() ?: return@withContext SweepResult(0, 0, 0, skipped = true)
-        val rows = dao.allLocalPaths()
+        val (rows, binned) = database().withTransaction { dao.allLocalPaths() to bin.keptPathsNow() }
+        val kept = binned ?: return@withContext SweepResult(0, 0, 0, skipped = true)
         if (rows.isEmpty() && directory.listFiles().orEmpty().any { it.isFile }) {
             return@withContext SweepResult(0, 0, 0, skipped = true)
         }

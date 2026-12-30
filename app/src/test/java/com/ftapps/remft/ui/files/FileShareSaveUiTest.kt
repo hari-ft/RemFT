@@ -26,6 +26,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 import java.io.IOException
 
 @RunWith(AndroidJUnit4::class)
@@ -170,6 +171,19 @@ class FileShareSaveUiTest {
         waitFor { messages.isNotEmpty() }
         assertEquals(listOf(Triple("Sunset.png", "image/png", SaveTarget.Pictures)), saved)
         assertEquals(listOf("Saved to Pictures/RemFT"), messages)
+    }
+
+    @Test
+    fun aMessageFromTheViewerIsShownOverTheImage() {
+        val id = rig.add("Sunset.png", text = "bytes-of-Sunset.png", mime = "image/png")
+        val state = FileUiState().apply { viewer = ViewerRequest(listOf(id), 0) }
+        compose.setContent {
+            RemftTheme { if (showing) FileDialogsHost(state, environment, emptyList()) { messages += it } }
+        }
+        waitFor { exists("viewer-title") && compose.onAllNodesWithText("Sunset.png").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("viewer-save").performClick()
+        waitFor { ShadowToast.getTextOfLatestToast() == "Saved to Pictures/RemFT" }
+        assertTrue(messages.isEmpty())
     }
 
     @Test

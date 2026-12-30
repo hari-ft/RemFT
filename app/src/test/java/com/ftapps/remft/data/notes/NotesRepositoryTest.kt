@@ -2,7 +2,10 @@ package com.ftapps.remft.data.notes
 
 import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.ftapps.remft.data.bin.RecycleBin
+import com.ftapps.remft.data.db.entity.NoteEntity
 import com.ftapps.remft.domain.Ulid
+import com.ftapps.remft.domain.notes.NoteText
 import com.ftapps.remft.domain.settings.SettingKeys
 import com.ftapps.remft.ui.notes.NotesTestEnvironment
 import kotlinx.coroutines.flow.first
@@ -124,6 +127,49 @@ class NotesRepositoryTest {
         assertEquals(0, count("SELECT count(*) FROM trash_items"))
         assertFalse(File(env.attachments, "F2.png").exists())
         assertFalse(repository.delete(id))
+    }
+
+    @Test
+    fun aVeryLongNoteIsListedOpenedDeletedAndRestored() = runBlocking {
+        val bin = RecycleBin(env.holder, env.settings, env.attachments, { NotesTestEnvironment.WORKSPACE })
+        val text = "a" + "é".repeat(975_000)
+        val long = "01LONG0000000000000000000A"
+        val short = repository.create("Short", "body")
+        env.holder.db.notesDao().insert(NoteEntity(id = long, workspaceId = NotesTestEnvironment.WORKSPACE, title = "Long", contentMarkdown = text))
+        val listed = repository.observeList().first()
+        assertEquals(setOf(long, short), listed.map { it.id }.toSet())
+        assertTrue(listed.all { it.contentMarkdown == null })
+        assertEquals("body", repository.get(short)!!.contentMarkdown)
+        assertTrue(repository.get(long)!!.contentMarkdown == text)
+        assertTrue(repository.observe(long).first().note!!.contentMarkdown == text)
+        assertTrue(repository.setPinned(long, true))
+        assertTrue(repository.delete(long))
+        assertNull(repository.get(long))
+        val binned = bin.watch().first().single()
+        assertEquals("Long", binned.title)
+        assertTrue(bin.restore(binned.id))
+        val restored = repository.get(long)!!
+        assertTrue(restored.isPinned)
+        assertTrue(restored.contentMarkdown == text)
+    }
+
+    @Test
+    fun theLongestNoteThatCanBeSavedFitsInOneDatabaseRead() = runBlocking {
+        val id = repository.create("漢".repeat(NoteText.TITLE_MAX_BYTES / 3), "漢".repeat(NoteText.MARKDOWN_MAX_BYTES / 3))
+        env.holder.db.openHelper.readableDatabase.query(SimpleSQLiteQuery("SELECT * FROM notes")).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(id, cursor.getString(cursor.getColumnIndexOrThrow("id")))
+        }
+    }
+
+    @Test
+    fun aNoteThatIsTooBigIsRefusedAndTheStoredTextStays() = runBlocking {
+        val tooLong = "a".repeat(NoteText.MARKDOWN_MAX_BYTES + 1)
+        assertTrue(runCatching { repository.create("Big", tooLong) }.exceptionOrNull() is NoteTooBig)
+        val id = repository.create("Plan", "body")
+        assertTrue(runCatching { repository.save(id, "Plan", tooLong) }.exceptionOrNull() is NoteTooBig)
+        assertEquals("body", repository.get(id)!!.contentMarkdown)
+        assertEquals(1, repository.observeList().first().size)
     }
 
     @Test

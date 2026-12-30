@@ -17,4 +17,13 @@ class FindReplaceTest {
         assertEquals("abc", FindReplace.replaceAll("abc", "x", "y"))
         assertEquals(MdEdit("dog cat", 3), FindReplace.replaceAt("cat cat", 0, 3, "dog"))
     }
+
+    @Test
+    fun theNextMatchIsTheFirstOneAtOrAfterTheCaretAndWrapsRound() {
+        assertEquals(1, FindReplace.indexFrom("category cat", "cat", 8))
+        assertEquals(1, FindReplace.indexFrom("TODO todo", "todo", 4))
+        assertEquals(0, FindReplace.indexFrom("xcat", "cat", 1))
+        assertEquals(0, FindReplace.indexFrom("cat cat dog", "cat", 11))
+        assertEquals(0, FindReplace.indexFrom("dog", "cat", 3))
+    }
 }

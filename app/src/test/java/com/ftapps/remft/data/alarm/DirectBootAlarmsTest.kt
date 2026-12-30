@@ -195,4 +195,139 @@ class DirectBootAlarmsTest {
         assertTrue(after.answers.isEmpty())
         assertTrue(after.delivered.isEmpty())
     }
+
+    private fun mirror(): MirrorState = DirectBootMirror.of(t.context).read()
+
+    private fun shownIds(): Set<Int> = notifications.activeNotifications.map { it.id }.toSet()
+
+    private fun fireLocked(ring: BookedAlarm) {
+        t.clock.now = ring.fireAt.plusSeconds(5)
+        val fire = AndroidAlarmGateway.fireIntent(t.context, ring.id)
+            .putExtra(AndroidAlarmGateway.EXTRA_ALARM, AndroidAlarmGateway.encode(ring.toPlanned()))
+        AlarmFireReceiver().onReceive(t.context, fire)
+        assertTrue(ring.id in shownIds())
+    }
+
+    private fun answerLocked(ring: BookedAlarm, action: String) =
+        DirectBootAlarms.answer(t.context, ring.id, action, ring.payload, t.clock.instant())
+
+    private suspend fun ringWhileLocked(): BookedAlarm {
+        book("Sample urgent task")
+        setLocked(true)
+        val ring = mirror().alarms.minBy { it.fireAtMillis }
+        fireLocked(ring)
+        return ring
+    }
+
+    @Test
+    fun aLockedAcknowledgeCancelsTheLaterRingsAtOnceAndASecondLockedBootDoesNotBringThemBack() = runBlocking {
+        val ring = ringWhileLocked()
+        answerLocked(ring, "acknowledge")
+        assertEquals(0, scheduled().size)
+        assertTrue(shownIds().isEmpty())
+        assertEquals(0, DirectBootAlarms.rebook(t.context, t.clock.instant()))
+        assertEquals(0, scheduled().size)
+        assertEquals(0, lockedDatabaseUse)
+
+        setLocked(false)
+        t.env.scheduler.pass()
+        assertEquals(0, scheduled().size)
+        assertTrue(t.env.pending.read().isEmpty())
+        assertTrue(t.env.workspaceFeed().isEmpty())
+        assertTrue(shownIds().isEmpty())
+    }
+
+    @Test
+    fun aLockedAnswerForOneTaskLeavesTheOthersBooked() = runBlocking {
+        book("Sample first task")
+        t.clock.advance(Duration.ofMinutes(5))
+        book("Sample second task")
+        setLocked(true)
+        val ring = mirror().alarms.minBy { it.fireAtMillis }
+        fireLocked(ring)
+        answerLocked(ring, "complete")
+        assertEquals(3, scheduled().size)
+        assertTrue(mirror().alarms.isNotEmpty())
+        assertTrue(mirror().alarms.none { it.taskId == ring.taskId })
+    }
+
+    @Test
+    fun aLockedSnoozeRingsOnceAtTheChosenTimeAndStaysThereAfterUnlock() = runBlocking {
+        val ring = ringWhileLocked()
+        val until = t.clock.instant().plus(Duration.ofMinutes(5))
+        answerLocked(ring, "snooze:5_min")
+        assertEquals(until.toEpochMilli(), scheduled().single().triggerAtMs)
+        assertTrue(shownIds().isEmpty())
+        assertEquals(0, lockedDatabaseUse)
+
+        clearAlarmManager()
+        assertEquals(1, DirectBootAlarms.rebook(t.context, t.clock.instant()))
+        assertEquals(until.toEpochMilli(), scheduled().single().triggerAtMs)
+
+        setLocked(false)
+        t.clock.advance(Duration.ofMinutes(1))
+        t.env.scheduler.pass()
+        assertEquals(until, t.env.workspaceFeed().single().fireAt)
+        assertEquals(1, scheduled().count { it.triggerAtMs == until.toEpochMilli() })
+        assertEquals(t.env.pending.read().values.map { it.fireAtMillis }.sorted(), scheduled().map { it.triggerAtMs }.sorted())
+        assertFalse(mirror().hasQueued)
+    }
+
+    @Test
+    fun pressingTheSameLockedButtonTwiceCountsOnce() = runBlocking {
+        val ring = ringWhileLocked()
+        answerLocked(ring, "snooze:5_min")
+        val first = scheduled().single().triggerAtMs
+        t.clock.advance(Duration.ofSeconds(20))
+        answerLocked(ring, "snooze:5_min")
+        assertEquals(first, scheduled().single().triggerAtMs)
+        assertEquals(1, mirror().answers.size)
+    }
+
+    @Test
+    fun aSnoozedRingThatFiredBeforeUnlockKeepsRingingAndCanBeAnswered() = runBlocking {
+        val ring = ringWhileLocked()
+        answerLocked(ring, "snooze:5_min")
+        val again = mirror().snoozes.single()
+        fireLocked(again)
+
+        setLocked(false)
+        t.env.scheduler.pass()
+        assertEquals(setOf(again.id), shownIds())
+        t.env.ring.reload()
+        assertEquals(again.reminderId, t.env.ring.state.value.ringing?.reminderId)
+        assertEquals(ActionResult.APPLIED, t.env.actions.handle(again.id, "acknowledge", again.payload))
+        assertTrue(t.env.workspaceFeed().isEmpty())
+        assertTrue(shownIds().isEmpty())
+    }
+
+    @Test
+    fun aRingSnoozedTwiceWhileLockedKeepsRingingAfterUnlock() = runBlocking {
+        val ring = ringWhileLocked()
+        answerLocked(ring, "snooze:5_min")
+        val second = mirror().snoozes.single()
+        fireLocked(second)
+        answerLocked(second, "snooze:5_min")
+        val third = mirror().snoozes.single()
+        assertEquals(second.reminderId, third.reminderId)
+        fireLocked(third)
+
+        setLocked(false)
+        t.env.scheduler.pass()
+        assertEquals(setOf(third.id), shownIds())
+        assertEquals(third.fireAt, t.env.workspaceFeed().single().fireAt)
+    }
+
+    @Test
+    fun aLockedSnoozeThatPassedWhileThePhoneWasOffIsShownAsMissed() = runBlocking {
+        val ring = ringWhileLocked()
+        answerLocked(ring, "snooze:5_min")
+        clearAlarmManager()
+        t.clock.advance(Duration.ofMinutes(50))
+        setLocked(false)
+        t.env.scheduler.pass(rebook = true, reason = "system")
+        val missed = notifications.activeNotifications.single().notification
+        assertEquals("Missed while the phone was off", missed.extras.getString(Notification.EXTRA_SUB_TEXT))
+        assertEquals(0, missed.flags and Notification.FLAG_INSISTENT)
+    }
 }

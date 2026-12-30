@@ -1,9 +1,11 @@
 package com.ftapps.remft.ui.files
 
 import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import com.ftapps.remft.ui.bin.RecycleBinScreen
 import com.ftapps.remft.ui.completed.CompletedScreen
+import com.ftapps.remft.ui.shell.goBack
 import kotlinx.serialization.Serializable
 
 @Serializable data object SettingsBinRoute
@@ -23,7 +25,7 @@ object FileLinks {
     }
 }
 
-fun NavGraphBuilder.filesDestinations(onBack: () -> Unit, onOpenTask: (String) -> Unit) {
-    composable<SettingsBinRoute> { RecycleBinScreen(onBack = onBack) }
-    composable<SettingsCompletedRoute> { CompletedScreen(onBack = onBack, onOpenTask = onOpenTask) }
+fun NavGraphBuilder.filesDestinations(navController: NavHostController, onOpenTask: (String) -> Unit) {
+    composable<SettingsBinRoute> { entry -> RecycleBinScreen(onBack = { navController.goBack(entry) }) }
+    composable<SettingsCompletedRoute> { entry -> CompletedScreen(onBack = { navController.goBack(entry) }, onOpenTask = onOpenTask) }
 }

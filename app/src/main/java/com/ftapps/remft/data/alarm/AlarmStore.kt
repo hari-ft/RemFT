@@ -47,11 +47,12 @@ class AlarmStore(
         write
     }
 
-    suspend fun snooze(taskId: String, until: Instant, reminderId: String?, at: Instant?): AlarmWrite =
+    suspend fun snooze(taskId: String, until: Instant, reminderId: String?, at: Instant?, snoozedId: String? = null): AlarmWrite =
         database().withTransaction {
             val task = dao.task(taskId)?.let(AlarmMapping::task)
             val rows = dao.reminders(taskId).mapNotNull(AlarmMapping::row)
-            val write = AlarmAnswers.snooze(taskId, task, rows, until, clock.instant(), newId(), reminderId, at)
+            val ids: () -> String = { snoozedId ?: Ulid.next(clock.millis()) }
+            val write = AlarmAnswers.snooze(taskId, task, rows, until, clock.instant(), ids, reminderId, at)
             applyInside(write)
             write
         }

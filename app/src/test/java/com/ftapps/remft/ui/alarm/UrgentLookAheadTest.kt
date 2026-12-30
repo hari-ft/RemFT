@@ -1,6 +1,7 @@
 package com.ftapps.remft.ui.alarm
 
 import com.ftapps.remft.domain.alarm.AlarmInput
+import com.ftapps.remft.domain.alarm.HeldRing
 import com.ftapps.remft.domain.alarm.ReminderProfile
 import com.ftapps.remft.domain.alarm.ReminderStatus
 import org.junit.Assert.assertEquals
@@ -37,6 +38,15 @@ class UrgentLookAheadTest {
     fun ignoresRingsBeyondTheWindowAndNonUrgentOnes() {
         val feed = listOf(alarm("far", now.plusSeconds(30 * 3600)), alarm("plain", now.plusSeconds(60), urgent = false))
         assertNull(UrgentLookAhead.next(feed, now, ReminderProfile.Factory))
+    }
+
+    @Test
+    fun aRingMovedAwayFromAnotherAlarmIsShownAtItsRealTime() {
+        val planned = now.minusSeconds(60)
+        val realTime = now.plusSeconds(14 * 60)
+        val held = mapOf(HeldRing("moved", 0, planned.toEpochMilli()) to realTime)
+        val next = UrgentLookAhead.next(listOf(alarm("moved", planned)), now, ReminderProfile.Factory, held = held)
+        assertEquals(realTime, next?.at)
     }
 
     @Test

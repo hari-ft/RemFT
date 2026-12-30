@@ -209,6 +209,23 @@ class WorkLocksTest {
     }
 
     @Test
+    fun aRestoreTellsRunningOneDriveWorkToStopOnceNewWorkIsKeptOut() {
+        val work = locks().tryAcquire(WorkLockNames.ONEDRIVE_WORK)!!
+        val l = locks()
+        var asked = 0
+        val hold = l.beginRestore(Duration.ofSeconds(5)) {
+            asked++
+            assertTrue(l.isHeld(WorkLockNames.RESTORE))
+            assertTrue(l.isHeld(WorkLockNames.ONEDRIVE_WORK))
+            work.release()
+        }
+        assertEquals(1, asked)
+        assertNull(locks().tryAcquire(WorkLockNames.ONEDRIVE_WORK))
+        hold.release()
+        assertFalse(l.isHeld(WorkLockNames.ONEDRIVE_WORK))
+    }
+
+    @Test
     fun theRestoreGivesUpHoldingNothingWhenOneDriveWorkDoesNotLetGo() {
         val work = locks().tryAcquire(WorkLockNames.ONEDRIVE_WORK)!!
         val l = locks()

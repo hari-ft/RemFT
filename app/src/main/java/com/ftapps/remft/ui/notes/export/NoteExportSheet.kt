@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.SaveAlt
@@ -146,7 +148,7 @@ fun NoteExportHost(viewModel: NoteExportViewModel, snackbar: SnackbarHostState) 
         is ExportState.Ready -> {
             val result = current.result
             RemftBottomSheet(onDismissRequest = viewModel::dismiss, modifier = Modifier.testTag("note-export-sheet")) {
-                Column(Modifier.fillMaxWidth().padding(bottom = Space.x6), verticalArrangement = Arrangement.spacedBy(Space.x1)) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = Space.x6), verticalArrangement = Arrangement.spacedBy(Space.x1)) {
                     NotesSheetTitle(
                         stringResource(R.string.note_exportReady).fill("format" to stringResource(result.format.formatLabel)),
                         Modifier.padding(horizontal = Space.x6),

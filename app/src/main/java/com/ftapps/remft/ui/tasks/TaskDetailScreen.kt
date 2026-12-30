@@ -17,10 +17,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,7 +36,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Notes
 import androidx.compose.material.icons.outlined.NotificationsOff
@@ -124,7 +126,7 @@ fun TaskDetailScreen(taskId: String, onBack: () -> Unit, bottomPadding: Dp = 0.d
     val load by vm.state.collectAsStateWithLifecycle()
     val deletedText = stringResource(R.string.task_deleted)
     val asker = rememberSeriesScopeAsker()
-    val deleter = rememberOccurrenceDeleter()
+    val deleter = rememberOccurrenceDeleter(afterDone = onBack)
     SeriesScopeHost(asker)
     OccurrenceDeleteHost(deleter)
     DisposableEffect(vm, asker) {
@@ -156,7 +158,7 @@ fun TaskDetailScreen(taskId: String, onBack: () -> Unit, bottomPadding: Dp = 0.d
                     onClick = {
                         val task = ready.detail.task
                         val message = deletedText.fill("title" to task.title)
-                        deleter.request(task, message, deleteThis = { vm.delete(message) }, afterDone = onBack)
+                        deleter.request(task, message, deleteThis = { vm.delete(message) })
                     },
                     modifier = Modifier.testTag("task-delete"),
                 ) {
@@ -165,7 +167,10 @@ fun TaskDetailScreen(taskId: String, onBack: () -> Unit, bottomPadding: Dp = 0.d
             }
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding).testTag("screen-task"), contentAlignment = Alignment.TopCenter) {
+        Box(
+            Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding().testTag("screen-task"),
+            contentAlignment = Alignment.TopCenter,
+        ) {
             when (val current = load) {
                 DetailLoad.Loading -> CircularProgressIndicator(Modifier.padding(Space.x8))
                 DetailLoad.NotFound -> EmptyState(
@@ -328,7 +333,7 @@ private fun TaskDetailBody(detail: TaskDetail, vm: TaskDetailViewModel, asker: S
             DateTimeField(
                 tag = "due-row",
                 label = stringResource(R.string.task_due),
-                icon = Icons.Outlined.Flag,
+                icon = Icons.Outlined.Event,
                 value = task.dueAt?.toLocal(zone),
                 now = now,
                 clearDescription = stringResource(R.string.task_clearDue),
@@ -488,8 +493,8 @@ private fun Checklist(items: List<ChecklistItem>, vm: TaskDetailViewModel) {
 
 @Composable
 private fun ChecklistRow(item: ChecklistItem, index: Int, count: Int, vm: TaskDetailViewModel) {
-    var editing by remember(item.id) { mutableStateOf(false) }
-    var draft by remember(item.id) { mutableStateOf(item.title) }
+    var editing by rememberSaveable(item.id) { mutableStateOf(false) }
+    var draft by rememberSaveable(item.id) { mutableStateOf(item.title) }
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("checklist-item-${item.id}"), verticalAlignment = Alignment.CenterVertically) {
         CircularCheck(
@@ -657,7 +662,7 @@ private fun TaskDetailPreviewContent() {
             DateTimeFieldContent(
                 tag = "preview-due",
                 label = "Due",
-                icon = Icons.Outlined.Flag,
+                icon = Icons.Outlined.Event,
                 dateText = "Sun, 22 Nov 2026",
                 timeText = "6:00 pm",
                 isSet = true,

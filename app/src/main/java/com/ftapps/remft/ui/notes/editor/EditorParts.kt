@@ -60,6 +60,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -248,9 +249,9 @@ fun FindReplaceBar(
     onReplaceText: (String, Int) -> Unit,
     onClose: () -> Unit,
 ) {
-    var needle by remember { mutableStateOf("") }
-    var replacement by remember { mutableStateOf("") }
-    var index by remember { mutableIntStateOf(0) }
+    var needle by rememberSaveable { mutableStateOf("") }
+    var replacement by rememberSaveable { mutableStateOf("") }
+    var index by rememberSaveable { mutableIntStateOf(0) }
     var jumps by remember { mutableIntStateOf(0) }
     val matches = remember(text, needle) { FindReplace.matches(text, needle) }
     val current = if (matches.isEmpty()) 0 else index.coerceIn(0, matches.size - 1)
@@ -313,7 +314,7 @@ fun FindReplaceBar(
                         matches.getOrNull(current)?.let { at ->
                             val edit = FindReplace.replaceAt(text, at, needle.length, replacement)
                             onReplaceText(edit.text, edit.selection)
-                            index = if (matches.size > 1) current % (matches.size - 1) else 0
+                            index = FindReplace.indexFrom(edit.text, needle, edit.selection)
                             jumps++
                         }
                     }, modifier = Modifier.testTag("replace-one"))

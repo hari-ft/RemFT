@@ -17,9 +17,11 @@ import com.ftapps.remft.data.prefs.SettingsStore
 import com.ftapps.remft.domain.backup.BackupLog
 import com.ftapps.remft.domain.time.UtcText
 import com.ftapps.remft.domain.backup.auto.BackupSchedule
+import com.ftapps.remft.domain.backup.auto.DestinationStatus
 import com.ftapps.remft.domain.settings.SettingKeys
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -80,14 +82,26 @@ class BackupWake(
             }
             if (!book) return
             val first = slots.firstOrNull()
-            val delay = first?.let { Duration.between(clock(), it).coerceAtLeast(Duration.ZERO) }
+            val slot = first?.let { Duration.between(clock(), it).coerceAtLeast(Duration.ZERO) }
+            val delay = if (slot != null && missedForNow()) minOf(slot, MISSED_WAIT) else slot
             withContext(Dispatchers.IO) { booker.book(delay) }
         } catch (e: Exception) {
             log.warn("autobackup.wake_failed", e)
         }
     }
 
+    private suspend fun missedForNow(): Boolean {
+        val schedule = BackupSchedule.parse(store.get(SettingKeys.AutoBackupSchedule.name))
+        if (!schedule.isDue(clock(), UtcText.parse(store.get(SettingKeys.AutoBackupLastOk.name)), zone())) return false
+        val waitsForUser = store.get(SettingKeys.AutoBackupPaused.name) != null ||
+            store.get(SettingKeys.OneDriveReconnect.name) == OneDriveAuth.TRUE
+        if (waitsForUser) return false
+        val status = DestinationStatus.parse(store.get(DestinationStatus.key(OneDriveConfig.DESTINATION_ID)))
+        return status == null || status.ok || status.error == OneDriveErrors.OFFLINE
+    }
+
     companion object {
+        val MISSED_WAIT: Duration = Duration.ofHours(1)
         const val WORK_NAME = "remft-backup-wake"
         const val NEXT_WORK_NAME = "remft-backup-wake-next"
         const val SLOTS = 8
@@ -111,6 +125,8 @@ class BackupWakeWorker @AssistedInject constructor(
         if (state is StartupState.Ready) {
             try {
                 turn.run(force = false)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AndroidBackupLog.warn("autobackup.wake_run_failed", e)
                 turn.planWake()

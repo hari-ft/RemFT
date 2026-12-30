@@ -27,7 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Alarm
-import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.NotificationImportant
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -50,8 +50,10 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ftapps.remft.R
 import com.ftapps.remft.domain.tasks.Change
@@ -90,6 +92,9 @@ import com.ftapps.remft.ui.files.UploadTarget
 import com.ftapps.remft.data.voice.VoiceText
 import com.ftapps.remft.ui.voice.LocalVoiceEnvironment
 import com.ftapps.remft.ui.voice.VoiceMicButton
+
+private const val PINNED_SAVE_MIN_HEIGHT = 480
+private val SheetIconInset = 2.dp
 
 class TaskSheetState(
     title: String,
@@ -212,6 +217,8 @@ fun TaskCreateSheet(
         if (saveState == SheetSave.Saved) onDismiss()
     }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val saveScrolls = LocalConfiguration.current.screenHeightDp < PINNED_SAVE_MIN_HEIGHT
+    val saveLabel = stringResource(if (editing != null) R.string.common_save else R.string.task_createTask)
     val save: () -> Unit = save@{
         if (state.title.isBlank()) {
             titleError = true
@@ -309,13 +316,13 @@ fun TaskCreateSheet(
                     DateTimeField(
                         tag = "task-sheet-due",
                         label = stringResource(R.string.task_due),
-                        icon = Icons.Outlined.Flag,
+                        icon = Icons.Outlined.Event,
                         value = state.dueAt,
                         now = now,
                         clearDescription = stringResource(R.string.task_clearDue),
                         onChanged = { repeatDraft.changeDue(state, it, now()) },
                         modifier = Modifier.padding(start = Space.x4, end = Space.x3, top = Space.x1, bottom = Space.x3),
-                        leadingInset = 0.dp,
+                        leadingInset = SheetIconInset,
                     )
                 }
                 Spacer(Modifier.height(Space.x2))
@@ -330,7 +337,7 @@ fun TaskCreateSheet(
                         clearDescription = stringResource(R.string.task_clearReminder),
                         onChanged = { repeatDraft.changeRemind(state, it) },
                         modifier = Modifier.padding(start = Space.x4, end = Space.x3, top = Space.x1, bottom = Space.x3),
-                        leadingInset = 0.dp,
+                        leadingInset = SheetIconInset,
                     )
                 }
                 Spacer(Modifier.height(Space.x2))
@@ -366,8 +373,9 @@ fun TaskCreateSheet(
                             .testTag("task-sheet-error"),
                     )
                 }
+                if (saveScrolls) SheetSaveButton(saveLabel, saving, save, sidePadding = 0.dp)
             }
-            SheetSaveButton(stringResource(if (editing != null) R.string.common_save else R.string.task_createTask), saving, save)
+            if (!saveScrolls) SheetSaveButton(saveLabel, saving, save)
         }
     }
 }
@@ -419,7 +427,7 @@ private fun SheetAttachments(picks: List<PickedFile>, onPicked: (List<PickedFile
 }
 
 @Composable
-fun SheetSaveButton(text: String, saving: Boolean, onClick: () -> Unit) {
+fun SheetSaveButton(text: String, saving: Boolean, onClick: () -> Unit, sidePadding: Dp = Space.x6) {
     Button(
         onClick = onClick,
         enabled = !saving,
@@ -427,7 +435,7 @@ fun SheetSaveButton(text: String, saving: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-            .padding(start = Space.x6, end = Space.x6, top = Space.x2, bottom = Space.x4)
+            .padding(start = sidePadding, end = sidePadding, top = Space.x2, bottom = Space.x4)
             .heightIn(min = 44.dp)
             .testTag("task-sheet-create"),
     ) {
@@ -553,7 +561,7 @@ private fun TaskSheetPreviewContent() {
                     DateTimeFieldContent(
                         tag = "preview-due",
                         label = "Due",
-                        icon = Icons.Outlined.Flag,
+                        icon = Icons.Outlined.Event,
                         dateText = "Sun, 22 Nov 2026",
                         timeText = "6:00 pm",
                         isSet = true,

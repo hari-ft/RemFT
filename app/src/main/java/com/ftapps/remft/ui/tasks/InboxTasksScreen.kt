@@ -70,6 +70,7 @@ import com.ftapps.remft.ui.empty.IllustratedEmptyState
 import com.ftapps.remft.ui.empty.IllustratedErrorState
 import com.ftapps.remft.ui.quickadd.InboxQuickCapture
 import com.ftapps.remft.ui.search.SearchField
+import com.ftapps.remft.ui.shell.sectionBottomInset
 import com.ftapps.remft.ui.theme.MarkedShapes
 import com.ftapps.remft.ui.theme.RemftTheme
 import com.ftapps.remft.ui.theme.Space
@@ -187,7 +188,7 @@ fun InboxTasksScreen(bottomPadding: Dp, onOpenSettings: () -> Unit) {
         Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()).testTag("screen-inbox"), contentAlignment = Alignment.TopCenter) {
             LazyColumn(
                 Modifier.fillMaxWidth().testTag("inbox-list"),
-                contentPadding = PaddingValues(start = Space.x4, end = Space.x4, top = Space.x2, bottom = bottomPadding + Space.x6),
+                contentPadding = PaddingValues(start = Space.x4, end = Space.x4, top = Space.x2, bottom = sectionBottomInset(bottomPadding) + Space.x4),
             ) {
                 if (searching) {
                     item {

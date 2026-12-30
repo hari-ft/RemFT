@@ -17,11 +17,20 @@ data class ExternalDocHandle(val token: String, val kind: String, val displayNam
 
 enum class ExternalEncoding { Utf8, Utf8Bom, NotText }
 
-data class ExternalDecoded(val text: String, val encoding: ExternalEncoding)
+data class ExternalDecoded(val text: String, val encoding: ExternalEncoding, val endings: LineEndings = LineEndings())
+
+data class ExternalDraft(
+    val handle: ExternalDocHandle,
+    val encoding: ExternalEncoding,
+    val sha256: String,
+    val original: String,
+    val text: String,
+)
 
 object ExternalDocuments {
     const val RECENTS_LIMIT = 12
     const val KIND_ANDROID_URI = "androidUri"
+    const val MAX_BYTES = 2 * 1024 * 1024
     private val bom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
 
     fun parseRecents(raw: String?): List<ExternalDocHandle> {
@@ -62,6 +71,28 @@ object ExternalDocuments {
         }
     }.toString()
 
+    fun encodeDraft(draft: ExternalDraft): String = buildJsonObject {
+        put("token", JsonPrimitive(draft.handle.token))
+        put("kind", JsonPrimitive(draft.handle.kind))
+        put("name", JsonPrimitive(draft.handle.displayName))
+        put("encoding", JsonPrimitive(draft.encoding.name))
+        put("sha256", JsonPrimitive(draft.sha256))
+        put("original", JsonPrimitive(draft.original))
+        put("text", JsonPrimitive(draft.text))
+    }.toString()
+
+    fun parseDraft(raw: String): ExternalDraft? {
+        val entry = runCatching { Json.parseToJsonElement(raw) }.getOrNull() as? JsonObject ?: return null
+        fun string(key: String): String? = (entry[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+        return ExternalDraft(
+            handle = handleOf(entry) ?: return null,
+            encoding = ExternalEncoding.entries.firstOrNull { it.name == string("encoding") } ?: return null,
+            sha256 = string("sha256") ?: return null,
+            original = string("original") ?: return null,
+            text = string("text") ?: return null,
+        )
+    }
+
     fun decode(bytes: ByteArray): ExternalDecoded {
         val hasBom = bytes.size >= 3 && bytes[0] == bom[0] && bytes[1] == bom[1] && bytes[2] == bom[2]
         val body = if (hasBom) bytes.copyOfRange(3, bytes.size) else bytes
@@ -69,11 +100,14 @@ object ExternalDocuments {
             val decoder = Charsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
-            ExternalDecoded(decoder.decode(ByteBuffer.wrap(body)).toString(), if (hasBom) ExternalEncoding.Utf8Bom else ExternalEncoding.Utf8)
+            decoded(decoder.decode(ByteBuffer.wrap(body)).toString(), if (hasBom) ExternalEncoding.Utf8Bom else ExternalEncoding.Utf8)
         } catch (_: CharacterCodingException) {
-            ExternalDecoded(String(body, Charsets.UTF_8), ExternalEncoding.NotText)
+            decoded(String(body, Charsets.UTF_8), ExternalEncoding.NotText)
         }
     }
+
+    private fun decoded(raw: String, encoding: ExternalEncoding): ExternalDecoded =
+        ExternalDecoded(LineEndings.normalised(raw), encoding, LineEndings.of(raw))
 
     fun encode(text: String, encoding: ExternalEncoding): ByteArray {
         val body = text.toByteArray(Charsets.UTF_8)

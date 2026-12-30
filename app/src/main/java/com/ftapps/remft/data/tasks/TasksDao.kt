@@ -97,6 +97,9 @@ interface TasksDao {
     @Query("DELETE FROM file_rows WHERE target_type = 'task' AND target_id = :taskId")
     suspend fun deleteFilesFor(taskId: String)
 
+    @Query("UPDATE file_rows SET target_type = 'note', target_id = :noteId, updated_at = :at WHERE target_type = 'task' AND target_id = :taskId")
+    suspend fun moveFilesToNote(taskId: String, noteId: String, at: String)
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertSeriesSkip(skip: SeriesSkipEntity)
 

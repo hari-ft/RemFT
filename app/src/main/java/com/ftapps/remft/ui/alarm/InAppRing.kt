@@ -7,6 +7,7 @@ import com.ftapps.remft.data.alarm.LogCode
 import com.ftapps.remft.domain.alarm.AlarmInput
 import com.ftapps.remft.domain.alarm.AlarmKind
 import com.ftapps.remft.domain.alarm.AlarmSounds
+import com.ftapps.remft.domain.alarm.PlannedNotification
 import com.ftapps.remft.domain.alarm.SoundChoice
 import com.ftapps.remft.domain.settings.SettingKeys
 import kotlinx.coroutines.CancellationException
@@ -43,6 +44,7 @@ class InAppRing(
         var begun = false
         var starter: Job? = null
         var sweep: Job? = null
+        var quieted = false
         val trouble = HashSet<String>()
     }
 
@@ -58,9 +60,10 @@ class InAppRing(
     fun attach(alarm: AlarmInput, volumeOff: Boolean): AlarmFeedback {
         val key = keyOf(alarm)
         session?.let { if (it.key == key) return it.feedback }
-        stopSession()
+        val replaced = stopSession()
         val created = Session(key, alarm, feedbackFor)
         session = created
+        replaced?.let(::handBackUnanswered)
         env.scope.launch {
             env.log.record(
                 AlarmLogEvent.RING_SHOWN,
@@ -79,7 +82,7 @@ class InAppRing(
     }
 
     fun keepOnly(key: String?) {
-        if (session?.key != key) stopSession()
+        if (session?.key != key) stopSession()?.let(::handBackUnanswered)
     }
 
     fun stop(alarm: AlarmInput) {
@@ -115,9 +118,28 @@ class InAppRing(
         env.scope.launch {
             swept.cancelAndJoin()
             notices.withLock {
-                if (!shownToUser.value && session === current) restoreNotification(current.alarm)
+                if (!shownToUser.value && session === current) restoreNotification(current, "app left the ring")
             }
         }
+    }
+
+    private fun handBackUnanswered(dropped: Session) {
+        env.scope.launch {
+            dropped.sweep?.cancelAndJoin()
+            notices.withLock {
+                if (!dropped.quieted || session?.alarm?.taskId == dropped.alarm.taskId) return@withLock
+                if (isUnanswered(dropped)) restoreNotification(dropped, "ring screen closed without an answer")
+            }
+        }
+    }
+
+    private suspend fun isUnanswered(dropped: Session): Boolean = try {
+        val who = env.identity.resolve()
+        !who.reliable || env.store.feed(who.workspaceId).any { keyOf(it) == dropped.key }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        true
     }
 
     private fun begin(target: Session) {
@@ -152,6 +174,7 @@ class InAppRing(
             while (isActive) {
                 notices.withLock {
                     if (shownToUser.value && session === target) {
+                        target.quieted = true
                         env.silencer.silence(alarm.taskId, if (alarm.kind == AlarmKind.DUE) null else alarm.reminderId, listOf(alarm), "in-app ring", AlarmLogLane.INAPP)
                     }
                 }
@@ -160,16 +183,19 @@ class InAppRing(
         }
     }
 
-    private suspend fun restoreNotification(alarm: AlarmInput) {
-        val notification = try {
+    private suspend fun restoreNotification(target: Session, reason: String) {
+        val alarm = target.alarm
+        val current = try {
             env.scheduler.ringingNotification(alarm)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             null
         }
+        val notification = current ?: lastRing(alarm)
         val shown = notification?.let { runCatching { env.gateway.showRinging(it) } }
         val ok = shown?.isSuccess == true
+        if (ok) target.quieted = false
         env.log.record(
             if (ok) AlarmLogEvent.DELIVERED else AlarmLogEvent.DEGRADED,
             AlarmLogLane.NOTIFICATION,
@@ -179,16 +205,20 @@ class InAppRing(
             fireAt = notification?.fireAt,
             taskId = alarm.taskId,
             reminderId = alarm.reminderId,
-            detail = if (ok) "id=${notification!!.id} restored: app left the ring" else "ring notification not restored when the app left",
+            detail = if (ok) "id=${notification!!.id} restored: $reason" else "ring notification not restored: $reason",
         )
     }
 
-    private fun stopSession() {
-        val current = session ?: return
+    private fun lastRing(alarm: AlarmInput): PlannedNotification? =
+        env.pending.readFired().filter { it.reminderId == alarm.reminderId }.maxByOrNull { it.fireAtMillis }?.toPlanned()
+
+    private fun stopSession(): Session? {
+        val current = session ?: return null
         session = null
         current.starter?.cancel()
         current.sweep?.cancel()
         current.feedback.stop()
+        return current
     }
 
     companion object {

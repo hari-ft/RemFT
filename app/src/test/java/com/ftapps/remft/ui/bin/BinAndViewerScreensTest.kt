@@ -3,18 +3,23 @@ package com.ftapps.remft.ui.bin
 import android.os.Looper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.ftapps.remft.domain.tasks.TaskDraft
 import com.ftapps.remft.testing.TestFiles
@@ -115,6 +120,42 @@ class BinAndViewerScreensTest {
     }
 
     @Test
+    fun theBinSwitchRowsToggleAsAWholeAndSayWhatTheySwitch() {
+        show { RecycleBinScreen(onBack = {}) }
+        waitFor { exists("bin-auto-delete") }
+        compose.onNodeWithTag("bin-auto-delete").assert(hasText("Delete automatically")).assertIsOn().performClick()
+        waitFor { runBlocking { rig.settings.get("remft_bin_auto_delete") } == "false" }
+        waitFor { !exists("bin-days") }
+        compose.onNodeWithTag("bin-auto-delete").assertIsOff()
+        compose.onNodeWithTag("bin-enabled").assert(hasText("Keep deleted items")).assertIsOn().performClick()
+        waitFor { runBlocking { rig.settings.get("remft_bin_enabled") } == "false" }
+        waitFor { !exists("bin-auto-delete") }
+        compose.onNodeWithTag("bin-enabled").assertIsOff()
+        compose.onNodeWithTag("bin-onedrive-copy").assertIsDisplayed()
+    }
+
+    @Test
+    fun turningTheBinOffWithItemsStillAsksFirst() {
+        val file = rig.add("contract.pdf", mime = "application/pdf")
+        runBlocking { rig.attachments.delete(file) }
+        show { RecycleBinScreen(onBack = {}) }
+        waitFor { exists("bin-item-${trashId(file)}") }
+        compose.onNodeWithTag("bin-enabled").performClick()
+        waitFor { exists("bin-turn-off-confirm") }
+        compose.onNodeWithTag("bin-enabled").assertIsOn()
+    }
+
+    @Test
+    @Config(qualifiers = "w804dp-h360dp-land")
+    fun everyDayChoiceCanBeReachedOnAShortScreen() {
+        show { RecycleBinScreen(onBack = {}) }
+        waitFor { exists("bin-days") }
+        compose.onNodeWithTag("bin-days").performClick()
+        waitFor { exists("bin-days-90") }
+        compose.onNodeWithTag("bin-days-90").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun theOneDriveCopySettingStartsAtReviewNeededAndCanBeDelete() {
         show { RecycleBinScreen(onBack = {}) }
         waitFor { exists("bin-onedrive-copy") }
@@ -208,6 +249,18 @@ class BinAndViewerScreensTest {
         assertTrue(exists("viewer-open"))
         assertTrue(exists("viewer-delete"))
         assertTrue(exists("viewer-close"))
+    }
+
+    @Test
+    fun theViewerPutsTheOneDriveNameBelowItsButtons() {
+        val image = rig.add("one.png", mime = "image/png")
+        rig.mirror(rig.storedName(image), "mirrored", "Files/Photos/one.png")
+        show { ImageViewer(ViewerRequest(listOf(image), 0), rig.environment, onClose = {}, onMessage = {}) }
+        waitFor { line("viewer-onedrive-name") != null }
+        val name = compose.onNodeWithTag("viewer-onedrive-name", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        listOf("viewer-close", "viewer-open", "viewer-share", "viewer-save", "viewer-delete").forEach { button ->
+            assertTrue(button, name.top >= compose.onNodeWithTag(button).fetchSemanticsNode().boundsInRoot.bottom)
+        }
     }
 
     @Test

@@ -23,15 +23,14 @@ fun NavGraphBuilder.notesSection(navController: NavHostController, bottomPadding
             onOpenImport = { navController.navigate(MarkdownImportRoute) { launchSingleTop = true } },
         )
     }
-    composable<NoteRoute> {
-        NoteEditorHost(onBack = { navController.popBackStack() })
+    composable<NoteRoute> { entry ->
+        NoteEditorHost(onBack = { navController.goBack(entry) })
     }
-    composable<MarkdownImportRoute> {
+    composable<MarkdownImportRoute> { entry ->
         MarkdownImportHost(
-            onBack = { navController.popBackStack() },
+            onBack = { navController.goBack(entry) },
             onSaved = { id ->
-                navController.popBackStack()
-                navController.navigate(NoteRoute(id)) { launchSingleTop = true }
+                if (navController.goBack(entry)) navController.navigate(NoteRoute(id)) { launchSingleTop = true }
             },
         )
     }

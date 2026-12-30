@@ -1,6 +1,8 @@
 package com.ftapps.remft.ui.settings
 
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -218,7 +220,7 @@ fun NoteSourceStyling.label(): Int = when (this) {
 @Composable
 private fun DateFormatSheet(current: DateFormatId, onPick: (DateFormatId) -> Unit, onDismiss: () -> Unit) {
     RemftBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.navigationBarsPadding().padding(horizontal = Space.x4)) {
+        Column(Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = Space.x4)) {
             SheetTitle(stringResource(R.string.settings_dateFormat_title))
             SettingsCard {
                 DateFormats.specs.forEach { spec ->
@@ -248,7 +250,7 @@ private fun StylingSheet(current: NoteSourceStyling, onPick: (NoteSourceStyling)
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val highlight = RemftThemeExtras.colors.warning.copy(alpha = 0.3f)
     RemftBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.navigationBarsPadding().padding(horizontal = Space.x4)) {
+        Column(Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = Space.x4)) {
             SheetTitle(stringResource(R.string.settings_noteSourceStyling_title))
             SettingsCard {
                 NoteSourceStyling.entries.forEach { option ->

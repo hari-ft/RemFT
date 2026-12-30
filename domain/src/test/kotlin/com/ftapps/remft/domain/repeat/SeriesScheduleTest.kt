@@ -88,6 +88,22 @@ class SeriesScheduleTest {
     }
 
     @Test
+    fun `renaming this and future inside a winter keeps the season, its days and its time`() {
+        val db = SeriesTestDb(at("2026-12-30T12:27"))
+        val (_, series) = winterSeries(db)
+        val planned = db.rowsOf(series).map { it.occurrenceDate!! }
+        val target = db.onDay(series, "2027-01-05").id
+        db.update(target, TaskEdit(dueAt = Edit(at("2027-01-05T15:00"))), EditScope.This)
+        db.update(target, TaskEdit(title = Edit("Water the ferns")), EditScope.Future)
+        val next = db.row(target).seriesId!!
+        assertEquals(winter, db.series(next)!!.rule)
+        assertEquals(at("2027-01-05T11:00"), db.series(next)!!.anchorAt)
+        assertEquals(planned, (db.rowsOf(series) + db.rowsOf(next)).map { it.occurrenceDate!! })
+        db.roll(at("2027-12-20T08:00"))
+        assertEquals(at("2028-12-15T11:00"), db.onDay(next, "2028-12-15").dueAt)
+    }
+
+    @Test
     fun `the rule, the time and the reminder can change together`() {
         val db = SeriesTestDb(at("2026-12-30T12:27"))
         val (_, series) = winterSeries(db)

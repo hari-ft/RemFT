@@ -8,6 +8,7 @@ import com.ftapps.remft.data.backup.BackupService
 import com.ftapps.remft.data.backup.StartupRestoreRecovery
 import com.ftapps.remft.data.db.DatabaseHolder
 import com.ftapps.remft.data.mirror.FileMirror
+import com.ftapps.remft.data.onedrive.AutoBackupTurn
 import com.ftapps.remft.data.onedrive.OneDriveRestoredFiles
 import com.ftapps.remft.data.prefs.SettingsStore
 import com.ftapps.remft.domain.backup.lock.WorkLocks
@@ -46,6 +47,7 @@ object BackupModule {
         locks: WorkLocks,
         mirror: Provider<FileMirror>,
         restoredFiles: Provider<OneDriveRestoredFiles>,
+        turn: Provider<AutoBackupTurn>,
     ): BackupService = BackupService(
         paths = paths,
         holder = holder,
@@ -54,6 +56,7 @@ object BackupModule {
         appVersion = BuildConfig.VERSION_NAME,
         missingLocalRefs = { mirror.get().refsForMissingLocal() },
         restoredFiles = { dbFile, onProgress -> restoredFiles.get().fetch(dbFile, onProgress) },
+        stopOneDriveWork = { turn.get().stopRunning() },
     )
 
     @Provides

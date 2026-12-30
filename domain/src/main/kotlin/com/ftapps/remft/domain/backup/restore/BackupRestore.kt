@@ -6,11 +6,14 @@ import com.ftapps.remft.domain.backup.FileOps
 import com.ftapps.remft.domain.backup.SqliteHeader
 import com.ftapps.remft.domain.backup.ValidatedBackup
 import java.io.File
+import java.io.IOException
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 
 fun interface RestoreSettle {
     fun settle(dbFile: File, listed: List<BackupFileEntry>)
+
+    fun applySettings(settings: Map<String, String>) {}
 }
 
 object BackupRestore {
@@ -87,7 +90,7 @@ object BackupRestore {
 
         try {
             step("recover")
-            recoverInterruptedRestore(dbFile, filesDir, log = log)
+            recoverInterruptedRestore(dbFile, filesDir, settle, log)
             step("recovered")
             setAsideLeftovers(paths, log, clock)
         } catch (e: Throwable) {
@@ -100,6 +103,7 @@ object BackupRestore {
             hadDb = dbFile.isFile,
             hadFiles = filesDir.isDirectory,
             keep = backup.manifest.listedOnly.map { RestoreKeep.of(it) },
+            settings = backup.settings,
         )
         try {
             writeJournal(paths, journal)
@@ -111,6 +115,7 @@ object BackupRestore {
             } else {
                 FileOps.ensureDir(paths.filesIncoming)
             }
+            requireEveryFile(backup.manifest.files.filter { it.inZip }, paths.filesIncoming)
             step("staged")
 
             journal = journal.at(RestorePhase.SwappingDb)
@@ -190,6 +195,14 @@ object BackupRestore {
         return result
     }
 
+    private fun requireEveryFile(files: List<BackupFileEntry>, dir: File) {
+        val missing = files.count { f ->
+            val staged = f.path.split('/').fold(dir) { at, part -> File(at, part) }
+            !staged.isFile || staged.length() != f.size
+        }
+        if (missing > 0) throw IOException("$missing unpacked files are missing or incomplete")
+    }
+
     private fun discardStaged(paths: RestorePaths) {
         FileOps.deleteFileIfExists(paths.incoming)
         FileOps.deleteDirIfExists(paths.filesIncoming)
@@ -230,6 +243,7 @@ object BackupRestore {
         if (settle == null || journal.settled) return journal
         try {
             settle.settle(paths.dbFile, journal.keep.map { it.entry })
+            journal.settings?.let { settle.applySettings(it) }
         } catch (e: Throwable) {
             log.warn("backup.restore_settle_failed", e)
             return journal

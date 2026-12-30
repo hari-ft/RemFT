@@ -174,7 +174,7 @@ fun CompletedScreen(onBack: () -> Unit, onOpenTask: (String) -> Unit) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.widthIn(max = Breakpoints.detailMaxWidth).fillMaxWidth().testTag("completed-list"),
-                        contentPadding = PaddingValues(start = Space.x4, end = Space.x4, top = Space.x1, bottom = Space.x6),
+                        contentPadding = PaddingValues(start = Space.x4, end = Space.x4, top = Space.x2, bottom = Space.x6),
                     ) {
                         item { CompletedScopeNote(stringResource(R.string.completed_scope)) }
                         itemsIndexed(rows, key = { _, row -> if (row is CompletedRow.Item) row.task.id else "h-${(row as CompletedRow.Header).day}" }) { index, row ->

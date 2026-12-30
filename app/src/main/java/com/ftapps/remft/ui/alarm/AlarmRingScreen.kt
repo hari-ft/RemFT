@@ -231,6 +231,7 @@ fun AlarmRingScreen(
         CompositionLocalProvider(LocalContentColor provides colors.content) {
             BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
                 val wide = maxWidth > maxHeight && maxWidth >= WideMinWidth
+                val sizes = if (maxHeight < RoomyMinHeight) CompactRing else RoomyRing
                 AnimatedVisibility(visibleState = entered, enter = enter) {
                     if (wide) {
                         Row(Modifier.fillMaxSize().padding(horizontal = Space.x6), verticalAlignment = Alignment.CenterVertically) {
@@ -238,27 +239,27 @@ fun AlarmRingScreen(
                                 Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = Space.x4),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center,
-                            ) { RingHeader(ring, feedback, volumeOff, actions::startSound, orbitSize = 96.dp) }
+                            ) { RingHeader(ring, feedback, volumeOff, actions::startSound, WideRing) }
                             Spacer(Modifier.width(Space.x6))
                             Column(
                                 Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = Space.x4),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center,
-                            ) { RingActions(buttons, snoozeOrder, now, zone, dateFormat) }
+                            ) { RingActions(buttons, snoozeOrder, now, zone, dateFormat, WideRing) }
                         }
                     } else {
                         Column(
                             Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
-                                .padding(horizontal = Space.x6, vertical = Space.x8),
+                                .padding(horizontal = sizes.side, vertical = sizes.edge),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
                             Column(Modifier.widthIn(max = MaxColumnWidth), horizontalAlignment = Alignment.CenterHorizontally) {
-                                RingHeader(ring, feedback, volumeOff, actions::startSound, orbitSize = 128.dp)
-                                Spacer(Modifier.height(Space.x8))
-                                RingActions(buttons, snoozeOrder, now, zone, dateFormat)
+                                RingHeader(ring, feedback, volumeOff, actions::startSound, sizes)
+                                Spacer(Modifier.height(sizes.beforeActions))
+                                RingActions(buttons, snoozeOrder, now, zone, dateFormat, sizes)
                             }
                         }
                     }
@@ -288,6 +289,54 @@ fun AlarmRingScreen(
 
 private val WideMinWidth = 560.dp
 private val MaxColumnWidth = 480.dp
+private val RoomyMinHeight = 850.dp
+
+private data class RingSizes(
+    val edge: Dp,
+    val side: Dp,
+    val orbit: Dp,
+    val timeScale: Float,
+    val afterOrbit: Dp,
+    val gap: Dp,
+    val beforeActions: Dp,
+    val section: Dp,
+    val beforeFinish: Dp,
+    val acknowledge: Dp,
+    val pill: Dp,
+    val pillSide: Dp,
+)
+
+private val RoomyRing = RingSizes(
+    edge = Space.x8,
+    side = Space.x6,
+    orbit = 128.dp,
+    timeScale = 1f,
+    afterOrbit = Space.x4,
+    gap = Space.x3,
+    beforeActions = Space.x8,
+    section = Space.x6,
+    beforeFinish = Space.x5,
+    acknowledge = 64.dp,
+    pill = 56.dp,
+    pillSide = Space.x5,
+)
+
+private val WideRing = RoomyRing.copy(orbit = 96.dp)
+
+private val CompactRing = RingSizes(
+    edge = Space.x2,
+    side = Space.x4,
+    orbit = 72.dp,
+    timeScale = 0.7f,
+    afterOrbit = Space.x1,
+    gap = Space.x2,
+    beforeActions = Space.x4,
+    section = Space.x3,
+    beforeFinish = Space.x1,
+    acknowledge = 56.dp,
+    pill = Sizes.touchTarget,
+    pillSide = Space.x3,
+)
 
 private data class RingTexts(val failed: String, val notApplied: String, val confirmed: String, val muted: String, val past: String)
 
@@ -304,11 +353,11 @@ private class RingButtons(
 )
 
 @Composable
-private fun ColumnScope.RingHeader(ring: RingContent, feedback: RingFeedback, volumeOff: Boolean, onStartSound: () -> Unit, orbitSize: Dp) {
+private fun ColumnScope.RingHeader(ring: RingContent, feedback: RingFeedback, volumeOff: Boolean, onStartSound: () -> Unit, sizes: RingSizes) {
     val colors = alarmRingColors()
     val display = MaterialTheme.typography.displayLarge
-    AlarmOrbitPulse(pulsing = !ring.missed, size = orbitSize)
-    Spacer(Modifier.height(Space.x4))
+    AlarmOrbitPulse(pulsing = !ring.missed, size = sizes.orbit)
+    Spacer(Modifier.height(sizes.afterOrbit))
     Text(
         stringResource(if (ring.missed) R.string.alarm_missed_label else R.string.alarm_ringing_label).uppercase(),
         style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 0.12.em),
@@ -318,12 +367,12 @@ private fun ColumnScope.RingHeader(ring: RingContent, feedback: RingFeedback, vo
             .background(colors.pillContainer, MarkedShapes.pill)
             .padding(horizontal = Space.x4, vertical = Space.x2),
     )
-    Spacer(Modifier.height(Space.x3))
+    Spacer(Modifier.height(sizes.gap))
     BasicText(
         ring.timeText,
-        style = display.copy(color = colors.content, textAlign = TextAlign.Center),
+        style = display.copy(color = colors.content, textAlign = TextAlign.Center, lineHeight = display.lineHeight * sizes.timeScale),
         maxLines = 1,
-        autoSize = TextAutoSize.StepBased(minFontSize = 36.sp, maxFontSize = display.fontSize),
+        autoSize = TextAutoSize.StepBased(minFontSize = 36.sp, maxFontSize = display.fontSize * sizes.timeScale),
         modifier = Modifier.fillMaxWidth().testTag("alarm-time"),
     )
     if (ring.whenText != null) {
@@ -335,7 +384,7 @@ private fun ColumnScope.RingHeader(ring: RingContent, feedback: RingFeedback, vo
             modifier = Modifier.testTag("alarm-when"),
         )
     }
-    Spacer(Modifier.height(Space.x3))
+    Spacer(Modifier.height(sizes.gap))
     Text(
         ring.title,
         textAlign = TextAlign.Center,
@@ -360,25 +409,26 @@ private fun ColumnScope.RingHeader(ring: RingContent, feedback: RingFeedback, vo
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RingActions(buttons: RingButtons, snoozeOrder: List<String>, now: Instant, zone: ZoneId, dateFormat: DateFormatId) {
+private fun RingActions(buttons: RingButtons, snoozeOrder: List<String>, now: Instant, zone: ZoneId, dateFormat: DateFormatId, sizes: RingSizes) {
     val colors = alarmRingColors()
     AlarmPrimaryPill(
         onClick = buttons.acknowledge,
         enabled = !buttons.busy,
         modifier = Modifier.fillMaxWidth().testTag("alarm-acknowledge"),
+        minHeight = sizes.acknowledge,
     ) {
         Icon(Icons.Outlined.NotificationsActive, contentDescription = null)
         Spacer(Modifier.width(Space.x2))
         Text(stringResource(R.string.notif_action_acknowledge), style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
     }
-    Spacer(Modifier.height(Space.x6))
+    Spacer(Modifier.height(sizes.section))
     Text(
         stringResource(R.string.alarm_ringing_snooze),
         style = MaterialTheme.typography.titleMedium,
         color = colors.content,
         modifier = Modifier.semantics { heading() },
     )
-    Spacer(Modifier.height(Space.x3))
+    Spacer(Modifier.height(sizes.gap))
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(Space.x2, Alignment.CenterHorizontally),
         verticalArrangement = Arrangement.spacedBy(Space.x2),
@@ -391,6 +441,8 @@ private fun RingActions(buttons: RingButtons, snoozeOrder: List<String>, now: In
                 onClick = { buttons.snooze(preset) },
                 enabled = !buttons.busy,
                 modifier = Modifier.testTag("alarm-snooze-$preset"),
+                minHeight = sizes.pill,
+                sidePadding = sizes.pillSide,
             ) {
                 AlarmPillLabel(null) {
                     Text(snoozeLabel(preset), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
@@ -402,14 +454,26 @@ private fun RingActions(buttons: RingButtons, snoozeOrder: List<String>, now: In
                 }
             }
         }
-        AlarmOutlinePill(onClick = buttons.custom, enabled = !buttons.busy, modifier = Modifier.testTag("alarm-snooze-custom")) {
+        AlarmOutlinePill(
+            onClick = buttons.custom,
+            enabled = !buttons.busy,
+            modifier = Modifier.testTag("alarm-snooze-custom"),
+            minHeight = sizes.pill,
+            sidePadding = sizes.pillSide,
+        ) {
             AlarmPillLabel(Icons.Outlined.EditCalendar) { Text(stringResource(R.string.alarm_snoozeCustom), style = MaterialTheme.typography.titleMedium) }
         }
-        AlarmOutlinePill(onClick = buttons.silence, enabled = !buttons.busy, modifier = Modifier.testTag("alarm-silence")) {
+        AlarmOutlinePill(
+            onClick = buttons.silence,
+            enabled = !buttons.busy,
+            modifier = Modifier.testTag("alarm-silence"),
+            minHeight = sizes.pill,
+            sidePadding = sizes.pillSide,
+        ) {
             AlarmPillLabel(Icons.Outlined.NotificationsOff) { Text(stringResource(R.string.alarm_silence), style = MaterialTheme.typography.titleMedium) }
         }
     }
-    Spacer(Modifier.height(Space.x5))
+    Spacer(Modifier.height(sizes.beforeFinish))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.x2, Alignment.CenterHorizontally), modifier = Modifier.fillMaxWidth()) {
         RingTextAction(stringResource(R.string.notif_action_complete), Icons.Outlined.CheckCircle, buttons.complete, !buttons.busy, "alarm-complete")
         RingTextAction(stringResource(R.string.notif_action_open), Icons.AutoMirrored.Outlined.OpenInNew, buttons.open, !buttons.busy, "alarm-open")

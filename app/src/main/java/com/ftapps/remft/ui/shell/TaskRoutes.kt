@@ -12,6 +12,7 @@ import com.ftapps.remft.domain.tasks.DeepLinkTarget
 import com.ftapps.remft.domain.tasks.DeepLinks
 import com.ftapps.remft.ui.files.FileLinks
 import com.ftapps.remft.ui.files.LocalFilesEnvironment
+import com.ftapps.remft.ui.search.LocalSearchEnvironment
 import com.ftapps.remft.ui.tasks.HomeRequest
 import com.ftapps.remft.ui.tasks.LocalTasksEnvironment
 import com.ftapps.remft.ui.tasks.TaskDetailScreen
@@ -22,7 +23,7 @@ data class TaskRoute(val id: String)
 
 fun NavGraphBuilder.taskDestinations(navController: NavHostController) {
     composable<TaskRoute> { entry ->
-        TaskDetailScreen(taskId = entry.toRoute<TaskRoute>().id, onBack = { navController.popBackStack() })
+        TaskDetailScreen(taskId = entry.toRoute<TaskRoute>().id, onBack = { navController.goBack(entry) })
     }
 }
 
@@ -34,27 +35,30 @@ fun NavHostController.openTask(id: String) {
 fun TaskDeepLinkEffect(link: String?, navController: NavHostController, onHandled: () -> Unit) {
     val env = LocalTasksEnvironment.current
     val files = LocalFilesEnvironment.current
+    val search = LocalSearchEnvironment.current
     val context = LocalContext.current
     LaunchedEffect(link) {
         if (link == null) return@LaunchedEffect
         if (DeepLinks.isUnknownAppLink(link)) {
             android.widget.Toast.makeText(context, R.string.error_routeNotFound, android.widget.Toast.LENGTH_LONG).show()
         }
-        when (val target = DeepLinks.appLinkTarget(link)) {
+        val target = DeepLinks.appLinkTarget(link)
+        if (target != null) search?.palette?.close()
+        when (target) {
             null -> Unit
-            DeepLinkTarget.Home -> navController.switchSection(HomeRoute)
+            DeepLinkTarget.Home -> navController.showSection(HomeRoute)
             DeepLinkTarget.Add -> {
                 env.homeRequests.post(HomeRequest.Create)
-                navController.switchSection(HomeRoute)
+                navController.showSection(HomeRoute)
             }
             is DeepLinkTarget.Day -> {
                 env.homeRequests.post(HomeRequest.SelectDay(target.date))
-                navController.switchSection(HomeRoute)
+                navController.showSection(HomeRoute)
             }
             is DeepLinkTarget.OpenTask -> navController.openTask(target.id)
             DeepLinkTarget.Files -> {
                 files?.requests?.open(FileLinks.idOf(link))
-                navController.switchSection(FilesRoute)
+                navController.showSection(FilesRoute)
             }
         }
         onHandled()

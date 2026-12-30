@@ -16,6 +16,8 @@ import com.ftapps.remft.domain.Fold
 import com.ftapps.remft.domain.Ulid
 import com.ftapps.remft.domain.repeat.EditScope
 import com.ftapps.remft.domain.backup.bin.BinPayload
+import com.ftapps.remft.domain.tasks.CaptureFile
+import com.ftapps.remft.domain.tasks.CaptureNote
 import com.ftapps.remft.domain.tasks.Change
 import com.ftapps.remft.domain.tasks.ChecklistItem
 import com.ftapps.remft.domain.tasks.DayBoundary
@@ -187,29 +189,33 @@ class TasksRepository(
         }
     }
 
-    suspend fun convertToNote(id: String): String? {
-        val task = dao.task(id) ?: return null
+    suspend fun convertToNote(id: String): String? = database().withTransaction {
+        val task = dao.task(id) ?: return@withTransaction null
         val noteId = Ulid.next(clock.millis())
         val stamp = UtcText.format(now())
         val title = task.title.trim()
-        val plain = MarkdownPlainText.from(task.description)
-        database().withTransaction {
-            dao.insertNote(
-                NoteEntity(
-                    id = noteId,
-                    workspaceId = task.workspaceId,
-                    title = title,
-                    contentMarkdown = task.description,
-                    plainText = plain,
-                    titleFold = Fold.searchText(title),
-                    bodyFold = Fold.searchText(plain),
-                    createdAt = stamp,
-                    updatedAt = stamp,
-                ),
-            )
-        }
+        val markdown = CaptureNote.markdown(
+            description = task.description,
+            checklist = dao.checklist(id).map(TaskMapping::toDomain),
+            files = dao.files(id).sortedBy { it.id }.map { CaptureFile(it.id, it.name, it.mime) },
+        )
+        val plain = MarkdownPlainText.from(markdown)
+        dao.insertNote(
+            NoteEntity(
+                id = noteId,
+                workspaceId = task.workspaceId,
+                title = title,
+                contentMarkdown = markdown,
+                plainText = plain,
+                titleFold = Fold.searchText(title),
+                bodyFold = Fold.searchText(plain),
+                createdAt = stamp,
+                updatedAt = stamp,
+            ),
+        )
+        dao.moveFilesToNote(id, noteId, stamp)
         delete(id)
-        return noteId
+        noteId
     }
 
     suspend fun addChecklistItem(taskId: String, title: String) {

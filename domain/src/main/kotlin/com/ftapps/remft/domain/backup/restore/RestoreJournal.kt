@@ -1,12 +1,14 @@
 package com.ftapps.remft.domain.backup.restore
 
 import com.ftapps.remft.domain.backup.BackupFileEntry
+import com.ftapps.remft.domain.backup.BackupSettings
 import com.ftapps.remft.domain.backup.JsonText
 import com.ftapps.remft.domain.backup.PathText
 import com.ftapps.remft.domain.backup.MirrorRef
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.File
@@ -92,10 +94,11 @@ data class RestoreJournal(
     val hadFiles: Boolean,
     val keep: List<RestoreKeep> = emptyList(),
     val settled: Boolean = false,
+    val settings: Map<String, String>? = null,
 ) {
     fun at(next: RestorePhase): RestoreJournal = copy(phase = next)
 
-    fun settledNow(): RestoreJournal = copy(settled = true)
+    fun settledNow(): RestoreJournal = copy(settled = true, settings = null)
 
     fun toJson(): JsonObject = buildJsonObject {
         put("phase", phase.wire)
@@ -103,6 +106,7 @@ data class RestoreJournal(
         put("hadFiles", hadFiles)
         if (keep.isNotEmpty()) put("keep", JsonArray(keep.map { it.toJson() }))
         if (settled) put("settled", true)
+        settings?.let { kept -> put("settings", JsonObject(kept.mapValues { JsonPrimitive(it.value) })) }
     }
 
     fun encode(): String = JsonText.encode(toJson())
@@ -123,7 +127,8 @@ data class RestoreJournal(
                     rawKeep is JsonArray -> rawKeep.mapNotNull { RestoreKeep.fromJson(it) }
                     else -> return careful
                 }
-                RestoreJournal(phase, hadDb, hadFiles, keep, JsonText.boolOf(json["settled"]) == true)
+                val settings = (json["settings"] as? JsonObject)?.let { BackupSettings.parse(JsonText.encode(it)) }
+                RestoreJournal(phase, hadDb, hadFiles, keep, JsonText.boolOf(json["settled"]) == true, settings)
             } catch (_: Exception) {
                 careful
             }

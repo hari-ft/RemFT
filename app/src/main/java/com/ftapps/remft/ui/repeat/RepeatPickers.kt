@@ -18,7 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +37,8 @@ import com.ftapps.remft.ui.components.PreviewSurface
 import com.ftapps.remft.ui.components.RemftDialog
 import com.ftapps.remft.ui.components.RemftTextButton
 import com.ftapps.remft.ui.components.stringFilled
+import com.ftapps.remft.ui.tasks.CalendarMaxFontScale
+import com.ftapps.remft.ui.tasks.cappedSize
 import com.ftapps.remft.ui.theme.MarkedShapes
 import com.ftapps.remft.ui.theme.RemftTheme
 import com.ftapps.remft.ui.theme.Sizes
@@ -71,12 +73,16 @@ private fun GridCell(text: String, description: String, selected: Boolean, role:
             Modifier
                 .sizeIn(minWidth = 34.dp, minHeight = 34.dp)
                 .background(if (selected) repeat.color else Color.Transparent, MarkedShapes.pill)
-                .padding(horizontal = 6.dp),
+                .padding(horizontal = 3.dp),
             contentAlignment = Alignment.Center,
         ) {
+            val label = MaterialTheme.typography.labelLarge
             Text(
                 text,
-                style = MaterialTheme.typography.labelLarge,
+                style = label.copy(
+                    fontSize = cappedSize(label.fontSize, CalendarMaxFontScale),
+                    lineHeight = cappedSize(label.lineHeight, CalendarMaxFontScale),
+                ),
                 color = if (selected) repeat.onColor else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 softWrap = false,
@@ -166,8 +172,8 @@ fun DayGrid(
 
 @Composable
 fun YearDayDialog(title: String, initial: MonthDay, tag: String, onDismiss: () -> Unit, onPicked: (MonthDay) -> Unit) {
-    var month by remember { mutableIntStateOf(initial.monthValue) }
-    var day by remember { mutableIntStateOf(initial.dayOfMonth) }
+    var month by rememberSaveable { mutableIntStateOf(initial.monthValue) }
+    var day by rememberSaveable { mutableIntStateOf(initial.dayOfMonth) }
     RemftDialog(
         onDismissRequest = onDismiss,
         title = title,

@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,8 +104,8 @@ fun TaskRepeatRow(task: Task, modifier: Modifier = Modifier) {
     val flow = remember(seriesId) { seriesId?.let { series.watch(it) } ?: flowOf(null) }
     val record: SeriesRecord? by flow.collectAsStateWithLifecycle(null)
     val rule = record?.let { runCatching { it.rule }.getOrNull() }
-    var editing by remember { mutableStateOf(false) }
-    var stopping by remember { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var stopping by rememberSaveable { mutableStateOf(false) }
     val tooDense = stringResource(R.string.repeat_tooDense)
     val failed = stringResource(R.string.repeat_couldNotSave)
     val report: (Throwable) -> Unit = { error ->
@@ -123,9 +124,8 @@ fun TaskRepeatRow(task: Task, modifier: Modifier = Modifier) {
         changeTag = "repeat-change",
         modifier = modifier.testTag("repeat-row"),
     )
-    if (editing) {
+    if (editing && (seriesId == null || current != null)) {
         val now = remember { LocalDateTime.ofInstant(repository.now(), zone) }
-        val current = record
         val timing = remember { if (current != null) RepeatTiming.of(current) else RepeatTiming.of(task, now, zone) }
         RepeatEditorSheet(
             timing = timing,

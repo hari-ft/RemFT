@@ -77,6 +77,7 @@ import com.ftapps.remft.ui.theme.RemftTheme
 import com.ftapps.remft.ui.theme.Space
 import com.ftapps.remft.data.voice.VoiceText
 import com.ftapps.remft.ui.voice.VoiceMicButton
+import java.time.LocalDate
 
 class QuickAddHighlight(private val ranges: List<IntRange>, private val style: SpanStyle) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
@@ -105,6 +106,7 @@ fun QuickAddBar(
     onSubmit: (raw: String, parsed: QuickParse) -> Unit,
     modifier: Modifier = Modifier,
     capture: Boolean = false,
+    selectedDay: LocalDate? = null,
 ) {
     val env = LocalTasksEnvironment.current
     val creator = remember(env) { QuickAddCreator(env.repository, env.series) }
@@ -112,13 +114,13 @@ fun QuickAddBar(
     var text by rememberSaveable { mutableStateOf("") }
     var ignored by rememberSaveable(stateSaver = IgnoredChipsSaver) { mutableStateOf(emptySet<String>()) }
     var helpOpen by remember { mutableStateOf(false) }
-    val parsed = remember(text, ignored, format, capture) { creator.parse(text, format, ignored, capture) }
+    val parsed = remember(text, ignored, format, capture, selectedDay) { creator.parse(text, format, ignored, capture, selectedDay) }
     val markStyle = SpanStyle(color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
     val highlight = remember(parsed.highlightRanges, markStyle) { QuickAddHighlight(parsed.highlightRanges, markStyle) }
     val submit = submit@{
         val raw = text.trim()
         if (raw.isEmpty()) return@submit
-        val finalParse = creator.parse(raw, format, ignored, capture)
+        val finalParse = creator.parse(raw, format, ignored, capture, selectedDay)
         text = ""
         ignored = emptySet()
         onSubmit(raw, finalParse)

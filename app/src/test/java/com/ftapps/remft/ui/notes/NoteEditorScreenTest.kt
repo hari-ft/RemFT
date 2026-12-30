@@ -1,7 +1,9 @@
 package com.ftapps.remft.ui.notes
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -15,6 +17,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.ftapps.remft.ui.notes.editor.FindReplaceBar
 import com.ftapps.remft.ui.notes.editor.NoteEditorScreen
 import com.ftapps.remft.ui.notes.editor.NoteEditorViewModel
 import com.ftapps.remft.ui.theme.RemftTheme
@@ -54,7 +57,7 @@ class NoteEditorScreenTest {
         val notes = runBlocking { env.repository.observeList().first() }
         assertEquals(1, notes.size)
         assertEquals("Shopping", notes[0].title)
-        assertEquals("- milk", notes[0].contentMarkdown)
+        assertEquals("- milk", runBlocking { env.repository.get(notes[0].id)?.contentMarkdown })
     }
 
     @Test
@@ -116,6 +119,47 @@ class NoteEditorScreenTest {
         assertEquals("cat cat dog", viewModel.source.text)
         compose.onNodeWithTag("find-count").assertTextEquals("1 of 2")
         assertEquals(TextRange(0, 3), viewModel.source.selection)
+    }
+
+    private fun replaceTwice(text: String, find: String, replacement: String): String {
+        val viewModel = show(null)
+        compose.onNodeWithTag("note-source").performTextInput(text)
+        compose.onNodeWithTag("open-find").performClick()
+        compose.onNodeWithTag("find-field").performTextInput(find)
+        compose.onNodeWithTag("replace-field").performTextInput(replacement)
+        repeat(2) {
+            compose.onNodeWithTag("replace-one").performClick()
+            compose.waitForIdle()
+        }
+        return viewModel.source.text
+    }
+
+    @Test
+    fun replacingMovesPastAReplacementThatContainsTheSearchText() {
+        assertEquals("category category", replaceTwice("cat cat", "cat", "category"))
+    }
+
+    @Test
+    fun replacingWithOtherCapitalsMovesToTheNextMatch() {
+        assertEquals("TODO TODO", replaceTwice("todo todo", "todo", "TODO"))
+    }
+
+    @Test
+    fun theFindAndReplaceTextSurvivesRotation() {
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            RemftTheme {
+                FindReplaceBar(text = "cat dog cat", showReplace = true, onSelect = { _, _ -> }, onReplaceText = { _, _ -> }, onClose = {})
+            }
+        }
+        compose.onNodeWithTag("find-field").performTextInput("cat")
+        compose.onNodeWithTag("replace-field").performTextInput("cow")
+        compose.onNodeWithTag("find-next").performClick()
+        compose.onNodeWithTag("find-count").assertTextEquals("2 of 2")
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithTag("find-field").assertTextContains("cat")
+        compose.onNodeWithTag("replace-field").assertTextContains("cow")
+        compose.onNodeWithTag("find-count").assertTextEquals("2 of 2")
     }
 
     @Test

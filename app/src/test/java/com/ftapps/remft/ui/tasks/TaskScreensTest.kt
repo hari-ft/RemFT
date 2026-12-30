@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
@@ -138,6 +139,16 @@ class TaskScreensTest {
         assertEquals("2026-11-21T03:30:00.000Z", row["due_at"])
         assertEquals("2026-11-21T02:30:00.000Z", row["remind_at"])
         waitFor { closed }
+    }
+
+    @Test
+    @Config(qualifiers = "w804dp-h360dp-land")
+    fun onAShortScreenTheCreateButtonScrollsWithTheFields() {
+        var closed = false
+        show { TaskCreateSheet(onDismiss = { closed = true }, initialTitle = "Renew licence") }
+        waitFor { compose.onAllNodesWithTagCount("task-sheet-create") == 1 }
+        compose.onNodeWithTag("task-sheet-create").performScrollTo().performClick()
+        waitFor { closed && tasks.query("SELECT id FROM tasks").size == 1 }
     }
 
     @Test

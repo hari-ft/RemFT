@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -24,6 +26,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +38,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ftapps.remft.R
 import com.ftapps.remft.domain.repeat.EditScope
 import com.ftapps.remft.domain.tasks.Task
@@ -52,7 +58,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun SeriesScopeDialog(isDateEdit: Boolean, onDismiss: () -> Unit, onApply: (EditScope) -> Unit) {
-    var scope by remember { mutableStateOf(EditScope.preselected(isDateEdit)) }
+    var scope by rememberSaveable { mutableStateOf(EditScope.preselected(isDateEdit)) }
     SeriesScopeDialogContent(scope, { scope = it }, onDismiss, onApply)
 }
 
@@ -73,7 +79,7 @@ private fun SeriesScopeDialogContent(
         modifier = Modifier.testTag("series-scope-dialog"),
         title = stringResource(R.string.repeat_scope_title),
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     stringResource(R.string.repeat_scope_question),
                     style = MaterialTheme.typography.bodyMedium,
@@ -191,9 +197,17 @@ fun StopRepeatDialog(afterCompletion: Boolean, onDismiss: () -> Unit, onConfirm:
 
 class ScopeRequest(val isDateEdit: Boolean, val apply: (EditScope) -> Unit)
 
-class SeriesScopeAsker(private val env: TasksEnvironment, private val scope: CoroutineScope) {
-    var request by mutableStateOf<ScopeRequest?>(null)
-        private set
+class SeriesQuestions : ViewModel() {
+    var scope by mutableStateOf<ScopeRequest?>(null)
+    var delete by mutableStateOf<OccurrenceDeleteRequest?>(null)
+}
+
+class SeriesScopeAsker(
+    private val env: TasksEnvironment,
+    private val scope: CoroutineScope,
+    private val questions: SeriesQuestions = SeriesQuestions(),
+) {
+    val request: ScopeRequest? get() = questions.scope
 
     fun ask(task: Task, isDateEdit: Boolean, apply: (EditScope?) -> Unit) {
         val series = env.series
@@ -205,13 +219,13 @@ class SeriesScopeAsker(private val env: TasksEnvironment, private val scope: Cor
             if (runCatching { series.isAfterCompletion(task.seriesId) }.getOrDefault(false)) {
                 apply(null)
             } else {
-                request = ScopeRequest(isDateEdit) { apply(it) }
+                questions.scope = ScopeRequest(isDateEdit) { apply(it) }
             }
         }
     }
 
     fun dismiss() {
-        request = null
+        questions.scope = null
     }
 }
 
@@ -219,7 +233,8 @@ class SeriesScopeAsker(private val env: TasksEnvironment, private val scope: Cor
 fun rememberSeriesScopeAsker(): SeriesScopeAsker {
     val env = LocalTasksEnvironment.current
     val scope = rememberCoroutineScope()
-    return remember(env, scope) { SeriesScopeAsker(env, scope) }
+    val questions: SeriesQuestions = viewModel { SeriesQuestions() }
+    return remember(env, scope, questions) { SeriesScopeAsker(env, scope, questions) }
 }
 
 @Composable
@@ -240,14 +255,17 @@ class OccurrenceDeleteRequest(
     val message: String,
     val stopped: Set<String>,
     val onThis: () -> Unit,
-    val afterDone: () -> Unit,
 )
 
-class OccurrenceDeleter(private val env: TasksEnvironment, private val scope: CoroutineScope) {
-    var request by mutableStateOf<OccurrenceDeleteRequest?>(null)
-        private set
+class OccurrenceDeleter(
+    private val env: TasksEnvironment,
+    private val scope: CoroutineScope,
+    private val questions: SeriesQuestions = SeriesQuestions(),
+    private val afterDone: () -> Unit = {},
+) {
+    val request: OccurrenceDeleteRequest? get() = questions.delete
 
-    fun request(task: Task, message: String, deleteThis: () -> Unit, afterDone: () -> Unit = {}) {
+    fun request(task: Task, message: String, deleteThis: () -> Unit) {
         val series = env.series
         val seriesId = task.seriesId
         if (seriesId == null || series == null) {
@@ -271,21 +289,21 @@ class OccurrenceDeleter(private val env: TasksEnvironment, private val scope: Co
                     deleteThis()
                     afterDone()
                 }
-                else -> request = OccurrenceDeleteRequest(task, message, stopped, deleteThis, afterDone)
+                else -> questions.delete = OccurrenceDeleteRequest(task, message, stopped, deleteThis)
             }
         }
     }
 
     fun answer(thisOnly: Boolean) {
         val current = request ?: return
-        request = null
+        dismiss()
         val seriesId = current.task.seriesId
         if (thisOnly || env.series == null || seriesId == null) {
             current.onThis()
         } else {
             stopFromHere(seriesId, current.task, current.message, current.stopped)
         }
-        current.afterDone()
+        afterDone()
     }
 
     private fun stopFromHere(seriesId: String, task: Task, message: String, stopped: Set<String>) {
@@ -296,15 +314,17 @@ class OccurrenceDeleter(private val env: TasksEnvironment, private val scope: Co
     }
 
     fun dismiss() {
-        request = null
+        questions.delete = null
     }
 }
 
 @Composable
-fun rememberOccurrenceDeleter(): OccurrenceDeleter {
+fun rememberOccurrenceDeleter(afterDone: () -> Unit = {}): OccurrenceDeleter {
     val env = LocalTasksEnvironment.current
     val scope = rememberCoroutineScope()
-    return remember(env, scope) { OccurrenceDeleter(env, scope) }
+    val questions: SeriesQuestions = viewModel { SeriesQuestions() }
+    val done by rememberUpdatedState(afterDone)
+    return remember(env, scope, questions) { OccurrenceDeleter(env, scope, questions) { done() } }
 }
 
 @Composable

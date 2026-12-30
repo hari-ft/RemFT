@@ -36,7 +36,7 @@ class StartupRestoreRecovery(
             log.warn("backup.scratch_sweep_failed", e)
         }
         try {
-            if (store.get(SettingKeys.MirrorDownloadsPending.name) != "true") RestoreSettings.applyPending(store)
+            RestoreSettings.applyPending(store)
         } catch (e: Exception) {
             log.warn("backup.settings_apply_failed", e)
         }

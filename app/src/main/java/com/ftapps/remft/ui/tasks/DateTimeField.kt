@@ -42,7 +42,9 @@ import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +74,8 @@ import java.util.Locale
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.unit.Dp
 
+private val ListItemGap = 16.dp
+
 fun Instant.toLocal(zone: ZoneId): LocalDateTime = LocalDateTime.ofInstant(this, zone)
 
 fun LocalDateTime.toInstant(zone: ZoneId): Instant = atZone(zone).toInstant()
@@ -92,8 +96,8 @@ fun DateTimeField(
     leadingInset: Dp? = null,
 ) {
     val format = rememberDateFormat()
-    var pickingDate by remember { mutableStateOf(false) }
-    var pickingTime by remember { mutableStateOf(false) }
+    var pickingDate by rememberSaveable { mutableStateOf(false) }
+    var pickingTime by rememberSaveable { mutableStateOf(false) }
     val localAnchor = anchor ?: deadline
     val dateText = value?.let { DateFormats.date(it, format) } ?: stringResource(R.string.dateField_addDate)
     val timeText = value?.let { DateFormats.time(it, format) } ?: stringResource(R.string.dateField_addTime)
@@ -170,7 +174,7 @@ fun DateTimeFieldContent(
                     Icon(icon, contentDescription = null, tint = tint)
                 }
             }
-            Spacer(Modifier.width(Space.x4))
+            Spacer(Modifier.width(if (leadingInset == null) Space.x4 else ListItemGap))
             Text(label, style = MaterialTheme.typography.titleMedium, color = scheme.onSurface, modifier = Modifier.weight(1f))
             if (isSet) {
                 RemftIconButton(
@@ -270,6 +274,12 @@ fun pickerLocale(format: DateFormatId): Locale {
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+private fun datePickerSaver(open: (Long?, Long?, DisplayMode) -> DatePickerState): Saver<DatePickerState, Any> = listSaver<DatePickerState, Any?>(
+    save = { listOf(it.selectedDateMillis, it.displayedMonthMillis, it.displayMode == DisplayMode.Input) },
+    restore = { open(it[0] as Long?, it[1] as Long?, if (it[2] == true) DisplayMode.Input else DisplayMode.Picker) },
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TaskDatePickerDialog(
     initial: LocalDate,
@@ -281,13 +291,13 @@ fun TaskDatePickerDialog(
 ) {
     val from = minOf(first, initial)
     val to = maxOf(last, initial)
-    val state = remember {
+    val open: (Long?, Long?, DisplayMode) -> DatePickerState = { selected, month, mode ->
         DatePickerState(
             locale = pickerLocale(format),
-            initialSelectedDateMillis = initial.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
-            initialDisplayedMonthMillis = null,
+            initialSelectedDateMillis = selected,
+            initialDisplayedMonthMillis = month,
             yearRange = from.year..to.year,
-            initialDisplayMode = DisplayMode.Picker,
+            initialDisplayMode = mode,
             selectableDates = object : SelectableDates {
                 override fun isSelectableDate(utcTimeMillis: Long): Boolean {
                     val day = Instant.ofEpochMilli(utcTimeMillis).atZone(ZoneOffset.UTC).toLocalDate()
@@ -297,6 +307,10 @@ fun TaskDatePickerDialog(
                 override fun isSelectableYear(year: Int): Boolean = year in from.year..to.year
             },
         )
+    }
+    val state = rememberSaveable(saver = datePickerSaver(open)) {
+        val day = initial.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        open(day, day, DisplayMode.Picker)
     }
     val colors = DatePickerDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     DatePickerDialog(

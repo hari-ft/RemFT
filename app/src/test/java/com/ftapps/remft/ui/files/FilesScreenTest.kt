@@ -9,7 +9,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.SaverScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.hasAnyAncestor
@@ -19,6 +23,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
@@ -28,10 +34,12 @@ import com.ftapps.remft.domain.tasks.TaskDraft
 import com.ftapps.remft.testing.TestFiles
 import com.ftapps.remft.ui.tasks.LocalTasksEnvironment
 import com.ftapps.remft.ui.theme.RemftTheme
+import com.ftapps.remft.ui.theme.Sizes
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -391,6 +399,114 @@ class FilesScreenTest {
         assertEquals(0, left)
         back()
         waitFor { left == 1 }
+    }
+
+    private fun searchFor(text: String) {
+        compose.onNodeWithTag("files-search-open").performClick()
+        waitFor { exists("files-search") }
+        compose.onNodeWithTag("files-search").performTextInput(text)
+    }
+
+    @Test
+    fun searchLooksThroughEveryFolderBelowTheOpenOneAndSaysWhereThingsAre() {
+        val bills = runBlocking { rig.files.createFolder("Bills", null) }
+        val year = runBlocking { rig.files.createFolder("2026", bills) }
+        val rentals = runBlocking { rig.files.createFolder("Rentals", year) }
+        val deep = rig.add("rent-march.txt", folderId = year)
+        val here = rig.add("rent-notes.txt", folderId = bills)
+        val outside = rig.add("rent-other.txt")
+        showFiles()
+        waitFor { exists("folder-row-$bills") }
+        compose.onNodeWithTag("folder-row-$bills").performClick()
+        waitFor { exists("file-row-$here") }
+        assertFalse(exists("file-row-$deep"))
+        searchFor("rent")
+        waitFor { exists("file-row-$deep") && exists("folder-row-$rentals") && exists("file-row-$here") }
+        assertFalse(exists("file-row-$outside"))
+        compose.onNodeWithTag("file-path-$deep", useUnmergedTree = true).assertTextEquals("Files › Bills › 2026")
+        compose.onNodeWithTag("file-path-$here", useUnmergedTree = true).assertTextEquals("Files › Bills")
+        compose.onNodeWithTag("folder-path-$rentals", useUnmergedTree = true).assertTextEquals("Files › Bills › 2026")
+    }
+
+    @Test
+    fun openingAFolderFoundBySearchClearsTheSearchAndShowsTheFolder() {
+        val bills = runBlocking { rig.files.createFolder("Bills", null) }
+        val year = runBlocking { rig.files.createFolder("2026", bills) }
+        val inside = rig.add("water.txt", folderId = year)
+        showFiles()
+        waitFor { exists("folder-row-$bills") }
+        searchFor("2026")
+        waitFor { exists("folder-row-$year") }
+        compose.onNodeWithTag("folder-row-$year").performClick()
+        waitFor { exists("file-row-$inside") && !exists("files-search") }
+        assertTrue(exists("crumb-$bills"))
+        assertTrue(exists("crumb-$year"))
+        assertEquals(0, compose.onAllNodesWithTag("file-path-$inside", useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun theOpenSearchTakesTheWholeBarAndCanBeCleared() {
+        val file = rig.add("bill.txt")
+        showFiles()
+        waitFor { exists("file-row-$file") }
+        assertTrue(compose.onNodeWithTag("files-sort").getUnclippedBoundsInRoot().bottom <= Sizes.topBar)
+        searchFor("zebra")
+        waitFor { exists("files-search-clear") && !exists("file-row-$file") }
+        assertFalse(exists("files-sort"))
+        assertFalse(exists("open-settings"))
+        compose.onNodeWithTag("files-search-clear").performClick()
+        waitFor { exists("file-row-$file") && !exists("files-search-clear") }
+        assertTrue(exists("files-search"))
+        compose.onNodeWithTag("files-search-close").performClick()
+        waitFor { !exists("files-search") && exists("files-sort") }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp")
+    fun theOpenFolderNameIsInViewEvenWhenItIsDeep() {
+        var parent: String? = null
+        repeat(8) { level -> parent = runBlocking { rig.files.createFolder("Level $level", parent) } }
+        val file = rig.add("deep.txt", folderId = parent)
+        showFiles()
+        rig.environment.requests.open(file)
+        waitFor { exists("file-row-$file") && exists("crumb-$parent") }
+        compose.waitForIdle()
+        compose.onNodeWithTag("crumb-$parent").assertIsDisplayed()
+    }
+
+    @Test
+    fun anOpenNameDialogComesBackAfterRecreation() {
+        listOf(FileDialog.Rename("F1", "draft.txt"), FileDialog.RenameFolder("D1", "Bills"), FileDialog.NewFolder(null), FileDialog.NewFolder("D1")).forEach { open ->
+            val saved = with(FileUiState.Saver) { SaverScope { true }.save(FileUiState().apply { dialog = open }) }
+            assertEquals(open, FileUiState.Saver.restore(saved!!)!!.dialog)
+        }
+        assertNull(with(FileUiState.Saver) { SaverScope { true }.save(FileUiState()) })
+    }
+
+    private fun showActionsFor(name: String) {
+        val file = rig.add(name)
+        val ui = FileUiState()
+        ui.dialog = FileDialog.Actions(runBlocking { rig.files.file(file)!! })
+        show { FileDialogsHost(ui, rig.environment, emptyList()) {} }
+        waitFor { exists("file-actions") }
+        compose.waitForIdle()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h804dp")
+    fun theFileSheetOpensFarEnoughToShowEveryAction() {
+        showActionsFor("bill.txt")
+        listOf("file-action-open", "file-action-share", "file-action-save", "file-action-rename", "file-action-delete").forEach {
+            compose.onNodeWithTag(it).assertIsDisplayed()
+        }
+        assertTrue(textShown("Open with…"))
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land")
+    fun theFileSheetScrollsToItsLastActionInLandscape() {
+        showActionsFor("bill.txt")
+        compose.onNodeWithTag("file-action-delete").performScrollTo().assertIsDisplayed()
     }
 
     private fun thumb(id: String): Boolean = compose.onAllNodesWithTag("file-thumb-$id", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()

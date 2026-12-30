@@ -1,15 +1,20 @@
 package com.ftapps.remft.ui.share
 
 import android.os.Looper
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.ftapps.remft.domain.tasks.TaskDraft
@@ -31,6 +36,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import java.io.File
 
 @RunWith(AndroidJUnit4::class)
@@ -53,6 +59,7 @@ class ShareInSheetTest {
         discardFiles = { intake -> intake.items.forEach { it.file.parentFile?.deleteRecursively() } },
     )
     private var problems = emptyList<IntakeProblem>()
+    private val restorer by lazy { StateRestorationTester(compose) }
 
     @After
     fun tearDown() {
@@ -67,10 +74,10 @@ class ShareInSheetTest {
         File(File(incoming, index.toString()).apply { mkdirs() }, name).apply { writeText("data-$name") }
     }
 
-    private fun share(vararg names: String, text: String? = null) {
+    private fun share(vararg names: String, text: String? = null, restorable: Boolean = false) {
         copies = copied(*names)
         inbox.receive(IncomingShare(copies.map { android.net.Uri.fromFile(it) }, text))
-        compose.setContent {
+        val content: @Composable () -> Unit = {
             RemftTheme {
                 CompositionLocalProvider(LocalTasksEnvironment provides rig.tasks.environment, LocalFilesEnvironment provides rig.environment) {
                     if (showing) {
@@ -79,6 +86,11 @@ class ShareInSheetTest {
                 }
             }
         }
+        if (restorable) restorer.setContent(content) else compose.setContent(content)
+    }
+
+    private fun pressBack() {
+        compose.runOnUiThread { ShadowDialog.getShownDialogs().last { it.isShowing }.onBackPressed() }
     }
 
     private fun waitFor(condition: () -> Boolean) = compose.waitUntil(10_000) {
@@ -243,6 +255,83 @@ class ShareInSheetTest {
         click("sharein-text-task")
         waitFor { exists("task-sheet-title") }
         assertTrue(textShown("Call the plumber about the sink"))
+    }
+
+    @Test
+    fun backOnTheSecondStepReturnsToTheFirstAndKeepsTheFiles() {
+        share("Beach.png")
+        listOf("sharein-dest-files" to "sharein-folder-root", "sharein-dest-task" to "sharein-task-search", "sharein-dest-note" to "sharein-note-new").forEach { (destination, second) ->
+            click(destination)
+            waitFor { exists(second) }
+            pressBack()
+            waitFor { exists(destination) && !exists(second) }
+            assertTrue(copies.single().exists())
+        }
+        click("sharein-dest-files")
+        click("sharein-folder-root")
+        waitFor { rows().size == 1 }
+        assertEquals("Beach.png", rows().single()["name"])
+    }
+
+    @Test
+    fun backOnTheFirstStepDiscardsTheFiles() {
+        share("Beach.png")
+        waitFor { exists("sharein-dest-files") }
+        pressBack()
+        waitFor { !exists("sharein-sheet") }
+        waitFor { !copies.single().exists() }
+        assertNull(inbox.state.value)
+    }
+
+    @Test
+    fun theFilesOfANewTaskSurviveRecreation() {
+        share("receipt.png", restorable = true)
+        click("sharein-dest-new-task")
+        waitFor { exists("task-sheet-pick-0") }
+        compose.onNodeWithTag("task-sheet-title").performTextInput("Claim expenses")
+        compose.waitForIdle()
+
+        restorer.emulateSavedInstanceStateRestore()
+
+        waitFor { exists("task-sheet-pick-0") }
+        assertFalse(exists("task-sheet-pick-1"))
+        compose.onNodeWithTag("task-sheet-title").assertTextContains("Claim expenses")
+        compose.onNodeWithTag("task-sheet-create").performClick()
+        waitFor { rows().size == 1 }
+        val task = rig.query("SELECT id FROM tasks WHERE title = 'Claim expenses'").single()["id"]
+        assertEquals(task, rows().single()["target_id"])
+        waitFor { !exists("task-sheet") }
+    }
+
+    @Test
+    fun sharedTextForANewTaskSurvivesRecreation() {
+        share(text = "Call the plumber\nabout the sink", restorable = true)
+        click("sharein-text-task")
+        waitFor { exists("task-sheet-title") }
+        restorer.emulateSavedInstanceStateRestore()
+        waitFor { exists("task-sheet-title") }
+        compose.onNodeWithTag("task-sheet-title").assertTextContains("Call the plumber about the sink")
+    }
+
+    @Test
+    fun theChosenStepSurvivesRecreation() {
+        runBlocking { rig.tasks.repository.create(TaskDraft(title = "Pay rent")) }
+        share("receipt.png", restorable = true)
+        click("sharein-dest-task")
+        waitFor { exists("sharein-task-search") }
+        restorer.emulateSavedInstanceStateRestore()
+        waitFor { exists("sharein-task-search") }
+        assertFalse(exists("sharein-dest-task"))
+        assertTrue(copies.single().exists())
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land")
+    fun everyChoiceCanBeReachedInLandscape() {
+        share("receipt.png")
+        waitFor { exists("sharein-sheet") }
+        compose.onNodeWithTag("sharein-dest-note").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("sharein-cancel").performScrollTo().assertIsDisplayed()
     }
 
     @Test

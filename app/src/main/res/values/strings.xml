@@ -519,7 +519,7 @@
     <string name="sound_stopPreview">Stop</string>
     <string name="sound_previewFailed">Could not play that sound</string>
     <string name="file_add">Add file</string>
-    <string name="file_openDownload">Open or share</string>
+    <string name="file_openDownload">Open with…</string>
     <string name="file_rename">Rename</string>
     <string name="file_renameTitle">Rename file</string>
     <string name="file_nameLabel">File name</string>
@@ -579,9 +579,9 @@
     <string name="repeat_preset_quarterly">Quarterly</string>
     <string name="repeat_preset_halfYearly">Half-yearly</string>
     <string name="repeat_preset_weekdays">Weekdays</string>
-    <string name="repeat_mode_monthDay">Day of the month</string>
+    <string name="repeat_mode_monthDay">By date</string>
     <string name="repeat_mode_nthWeekday">Nth weekday</string>
-    <string name="repeat_mode_afterDay">First weekday after a day</string>
+    <string name="repeat_mode_afterDay">After a day</string>
     <string name="repeat_monthDayLabel">Day</string>
     <string name="repeat_monthsLabel">Months</string>
     <string name="repeat_clampHint">In short months this moves to the last day</string>
@@ -596,7 +596,7 @@
     <string name="repeat_endLabel">Ends</string>
     <string name="repeat_end_never">Never</string>
     <string name="repeat_end_until">On a date</string>
-    <string name="repeat_end_count">After a number of times</string>
+    <string name="repeat_end_count">After…</string>
     <string name="repeat_end_neverSentence">no end</string>
     <string name="repeat_end_untilSentence">until {date}</string>
     <string name="repeat_end_countSentence">{count} times</string>
@@ -1115,7 +1115,7 @@
     <string name="voice_noRecognizer">No voice typing app found. See Settings › Voice input.</string>
     <string name="voice_speakTask">Speak a task</string>
     <string name="voice_speakTitle">Speak the title</string>
-    <string name="voice_speakNotes">Speak the notes</string>
+    <string name="voice_speakNotes">Speak the description</string>
     <string name="voice_speakNote">Dictate into the note</string>
     <string name="voice_speakSearch">Speak to search</string>
 </resources>

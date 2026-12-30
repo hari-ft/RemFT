@@ -249,7 +249,7 @@ fun MarkdownColumn(source: String, modifier: Modifier = Modifier) {
 
 fun headerIndexOffset(hasHeader: Boolean): Int = if (hasHeader) 1 else 0
 
-private data class MarkdownInk(val color: Color, val struck: Boolean = false)
+private data class MarkdownInk(val color: Color, val struck: Boolean = false, val unticked: MarkdownInk? = null)
 
 private val LocalMarkdownInk = staticCompositionLocalOf { MarkdownInk(Color.Unspecified) }
 
@@ -421,6 +421,9 @@ private fun ListBlock(list: Node) {
     val ordered = list as? OrderedList
     var number = ordered?.markerStartNumber ?: 1
     val soft = MaterialTheme.colorScheme.onSurfaceVariant
+    val outer = LocalMarkdownInk.current
+    val plain = outer.unticked ?: outer
+    val ticked = MarkdownInk(soft, struck = true, unticked = plain)
     Column(verticalArrangement = Arrangement.spacedBy(Space.x1)) {
         list.children().filterIsInstance<ListItem>().forEach { item ->
             val marker = findTaskMarker(item)
@@ -433,11 +436,7 @@ private fun ListBlock(list: Node) {
                     }
                 }
                 Box(Modifier.weight(1f)) {
-                    if (marker?.isChecked == true) {
-                        CompositionLocalProvider(LocalMarkdownInk provides MarkdownInk(soft, struck = true)) { BlockChildren(item) }
-                    } else {
-                        BlockChildren(item)
-                    }
+                    CompositionLocalProvider(LocalMarkdownInk provides if (marker?.isChecked == true) ticked else plain) { BlockChildren(item) }
                 }
             }
             number++

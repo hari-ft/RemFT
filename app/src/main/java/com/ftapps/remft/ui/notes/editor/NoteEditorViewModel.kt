@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.core.net.toUri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,8 +16,11 @@ import com.ftapps.remft.data.db.entity.NoteEntity
 import com.ftapps.remft.data.notes.ExternalDocumentStore
 import com.ftapps.remft.data.notes.ExternalOpenResult
 import com.ftapps.remft.data.notes.ExternalSaveOutcome
+import com.ftapps.remft.data.notes.ExternalSession
+import com.ftapps.remft.data.notes.NoteTooBig
 import com.ftapps.remft.data.notes.NotesRepository
 import com.ftapps.remft.data.prefs.SettingsStore
+import com.ftapps.remft.domain.notes.NoteText
 import com.ftapps.remft.domain.notes.editing.MdActionId
 import com.ftapps.remft.domain.notes.editing.MdActions
 import com.ftapps.remft.domain.notes.editing.MdEdit
@@ -43,7 +47,7 @@ enum class SaveState { Idle, Saving, Saved, Failed }
 
 enum class LoadState { Loading, Ready, NotFound }
 
-enum class ExternalMessage { Saved, SavedAsNote, SaveFailed, LostAccess, CopySaved }
+enum class ExternalMessage { Saved, SavedAsNote, SaveFailed, LostAccess, CopySaved, NoteFull, NoteFailed, TooBigForNote }
 
 @HiltViewModel
 class NoteEditorViewModel @Inject constructor(
@@ -100,23 +104,48 @@ class NoteEditorViewModel @Inject constructor(
     private val writeLock = Mutex()
 
     @Volatile private var generation = repository.generation
+    private var watching: Job? = null
+    private var documentToken: String? = savedState.get<String>(KEY_DOCUMENT)
 
     init {
         if (!isExternal) addCloseable(repository.beforeRestore { storeTyping() })
         if (isExternal) {
+            val token = documentToken
             val session = external.session.value
-            if (session == null) {
-                load = LoadState.NotFound
-            } else {
-                title = TextFieldValue(session.handle.displayName)
-                source = TextFieldValue(session.markdown)
-                load = LoadState.Ready
+            when {
+                token != null -> reopenDocument(token)
+                session != null -> showDocument(session)
+                else -> load = LoadState.NotFound
             }
         } else if (initialId != null) {
-            viewModelScope.launch {
-                repository.observe(initialId).collect { stored -> onStored(stored.note, stored.generation) }
+            watch(initialId)
+        }
+    }
+
+    private fun watch(id: String) {
+        if (watching != null) return
+        watching = viewModelScope.launch {
+            repository.observe(id).collect { stored -> onStored(stored.note, stored.generation) }
+        }
+    }
+
+    private fun reopenDocument(token: String) {
+        load = LoadState.Loading
+        viewModelScope.launch {
+            when (val result = external.open(token.toUri(), fresh = false)) {
+                is ExternalOpenResult.Opened -> showDocument(result.session)
+                is ExternalOpenResult.Refused -> load = LoadState.NotFound
             }
         }
+    }
+
+    private fun showDocument(session: ExternalSession) {
+        documentToken = session.handle.token
+        savedState[KEY_DOCUMENT] = session.handle.token
+        title = TextFieldValue(session.handle.displayName)
+        source = TextFieldValue(session.unsaved ?: session.markdown)
+        dirty = session.unsaved != null
+        load = LoadState.Ready
     }
 
     private fun onStored(note: NoteEntity?, from: Int) {
@@ -154,6 +183,7 @@ class NoteEditorViewModel @Inject constructor(
 
     fun onTitleChange(value: TextFieldValue) {
         val changed = value.text != title.text
+        if (changed && refused(value.text, source.text)) return
         title = value
         if (changed) markDirty()
     }
@@ -166,11 +196,20 @@ class NoteEditorViewModel @Inject constructor(
         }
         val continued = MdEditing.newlineTyped(previous.text, value.text, value.selection.start)
             .takeIf { value.selection.collapsed }
-        source = if (continued != null) TextFieldValue(continued.text, TextRange(continued.selection)) else value
+        val next = if (continued != null) TextFieldValue(continued.text, TextRange(continued.selection)) else value
+        if (refused(title.text, next.text)) return
+        source = next
         markDirty()
     }
 
+    private fun refused(nextTitle: String, nextSource: String): Boolean {
+        if (isExternal || NoteText.fits(nextTitle, nextSource, title.text, source.text)) return false
+        externalMessage = ExternalMessage.NoteFull
+        return true
+    }
+
     fun applyEdit(edit: MdEdit) {
+        if (refused(title.text, edit.text)) return
         source = TextFieldValue(edit.text, TextRange(edit.selection.coerceIn(0, edit.text.length)))
         markDirty()
     }
@@ -211,18 +250,22 @@ class NoteEditorViewModel @Inject constructor(
 
     private fun markDirty() {
         dirty = true
-        if (isExternal) return
         debounce?.cancel()
         debounce = viewModelScope.launch {
             delay(AUTOSAVE_MS)
-            save()
+            if (isExternal) keepDraft() else save()
         }
     }
 
     fun flush() {
-        if (isExternal || !dirty || deleted) return
+        if (!dirty || deleted) return
         debounce?.cancel()
-        viewModelScope.launch { save() }
+        if (isExternal) keepDraft() else viewModelScope.launch { save() }
+    }
+
+    private fun keepDraft() {
+        val token = documentToken ?: return
+        if (dirty) external.keepDraft(token, source.text)
     }
 
     suspend fun save() {
@@ -253,6 +296,7 @@ class NoteEditorViewModel @Inject constructor(
             if (id != null && id != noteId) {
                 noteId = id
                 savedState[KEY_ID] = id
+                watch(id)
             }
             saveState = SaveState.Saved
         } catch (e: CancellationException) {
@@ -272,7 +316,7 @@ class NoteEditorViewModel @Inject constructor(
         if (from != generation) return
         dirty = false
         saveState = SaveState.Idle
-        if (initialId == null) closed = true
+        if (noteId == null) closed = true
     }
 
     private suspend fun storeTyping() {
@@ -346,12 +390,12 @@ class NoteEditorViewModel @Inject constructor(
 
     fun saveExternal(force: Boolean) {
         viewModelScope.launch {
-            when (val outcome = external.save(source.text, force)) {
+            val text = source.text
+            when (external.save(text, force)) {
                 is ExternalSaveOutcome.Saved -> {
-                    dirty = false
                     conflict = false
                     externalMessage = ExternalMessage.Saved
-                    if (closeWhenSaved) closed = true
+                    onDocumentStored(text)
                 }
                 ExternalSaveOutcome.Conflict -> conflict = true
                 ExternalSaveOutcome.LostAccess -> {
@@ -364,6 +408,22 @@ class NoteEditorViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    private fun onDocumentStored(text: String) {
+        if (source.text != text) {
+            closeWhenSaved = false
+            keepDraft()
+            return
+        }
+        dirty = false
+        documentToken?.let(external::dropDraft)
+        if (closeWhenSaved) closed = true
+    }
+
+    fun discardExternal() {
+        dirty = false
+        documentToken?.let(external::dropDraft)
     }
 
     fun saveExternalAndClose(asNote: Boolean) {
@@ -401,14 +461,26 @@ class NoteEditorViewModel @Inject constructor(
 
     fun saveExternalAsNote() {
         viewModelScope.launch {
-            repository.create(title.text, source.text)
-            dirty = false
-            externalMessage = ExternalMessage.SavedAsNote
-            if (closeWhenSaved) closed = true
+            val text = source.text
+            try {
+                repository.create(title.text, text)
+                externalMessage = ExternalMessage.SavedAsNote
+                onDocumentStored(text)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: NoteTooBig) {
+                closeWhenSaved = false
+                externalMessage = ExternalMessage.TooBigForNote
+            } catch (e: Exception) {
+                AppLogs.warn("notes.save_failed", e)
+                closeWhenSaved = false
+                externalMessage = ExternalMessage.NoteFailed
+            }
         }
     }
 
     override fun onCleared() {
+        if (isExternal) keepDraft()
         if (isExternal || deleted || persisted == null) return
         val draft = Draft(title.text, source.text)
         val from = generation
@@ -426,6 +498,7 @@ class NoteEditorViewModel @Inject constructor(
     companion object {
         const val AUTOSAVE_MS = 1_500L
         const val KEY_ID = "id"
+        const val KEY_DOCUMENT = "document"
         private const val TYPING_DROPPED = "notes.typing_dropped_by_restore"
     }
 }

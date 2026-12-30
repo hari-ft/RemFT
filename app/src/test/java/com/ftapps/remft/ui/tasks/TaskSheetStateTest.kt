@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -110,6 +111,42 @@ class TaskSheetStateTest {
 
         waitFor { compose.onAllNodesWithTagCount("task-sheet-title") == 1 }
         compose.onNodeWithTag("task-sheet-title").assertTextContains("Call the plumber today")
+    }
+
+    @Test
+    fun aHalfTypedChecklistItemSurvivesRecreation() {
+        val id = runBlocking {
+            tasks.repository.create(TaskDraft(title = "Trip")).also { tasks.repository.addChecklistItem(it, "Tickets") }
+        }
+        val item = tasks.query("SELECT id FROM checklist_items").single()["id"]!!
+        val tester = restorable { TaskDetailScreen(taskId = id, onBack = {}) }
+        waitFor { compose.onAllNodesWithTagCount("checklist-menu-$item") == 1 }
+        compose.onNodeWithTag("checklist-menu-$item").performScrollTo().performClick()
+        compose.onNodeWithTag("checklist-edit-action-$item").performClick()
+        compose.onNodeWithTag("checklist-edit-$item").performTextReplacement("Train tickets")
+
+        tester.emulateSavedInstanceStateRestore()
+
+        waitFor { compose.onAllNodesWithTagCount("checklist-edit-$item") == 1 }
+        compose.onNodeWithTag("checklist-edit-$item").assertTextContains("Train tickets")
+        compose.onNodeWithTag("checklist-save-$item").performClick()
+        waitFor { tasks.query("SELECT title FROM checklist_items").single()["title"] == "Train tickets" }
+    }
+
+    @Test
+    fun anOpenDatePickerSurvivesRecreation() {
+        val id = runBlocking { tasks.repository.create(TaskDraft(title = "Trip", dueAt = due)) }
+        val tester = restorable { TaskDetailScreen(taskId = id, onBack = {}) }
+        waitFor { compose.onAllNodesWithTagCount("due-row-date") == 1 }
+        compose.onNodeWithTag("due-row-date").performScrollTo().performClick()
+        waitFor { compose.onAllNodesWithTagCount("date-picker-ok") == 1 }
+        compose.onNode(hasText("28", substring = true) and hasText("November", substring = true)).performClick()
+
+        tester.emulateSavedInstanceStateRestore()
+
+        waitFor { compose.onAllNodesWithTagCount("date-picker-ok") == 1 }
+        compose.onNodeWithTag("date-picker-ok").performClick()
+        waitFor { tasks.query("SELECT due_at FROM tasks").single()["due_at"] == "2026-11-28T04:30:00.000Z" }
     }
 
     @Test

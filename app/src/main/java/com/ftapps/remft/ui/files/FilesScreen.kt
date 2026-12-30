@@ -18,8 +18,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.Sort
@@ -51,10 +51,6 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -66,7 +62,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -90,11 +85,14 @@ import com.ftapps.remft.ui.components.PreviewSurface
 import com.ftapps.remft.ui.components.RemftIconButton
 import com.ftapps.remft.ui.components.RemftSnackbar
 import com.ftapps.remft.ui.components.RemftTonalButton
+import com.ftapps.remft.ui.components.RemftTopBar
 import com.ftapps.remft.ui.components.SectionScaffold
 import com.ftapps.remft.ui.empty.EmptyIllustration
 import com.ftapps.remft.ui.empty.IllustratedEmptyState
 import com.ftapps.remft.ui.onedrive.SyncNowText
 import com.ftapps.remft.ui.onedrive.SyncProgressLine
+import com.ftapps.remft.ui.search.SearchTopBar
+import com.ftapps.remft.ui.shell.sectionBottomInset
 import com.ftapps.remft.ui.theme.Breakpoints
 import com.ftapps.remft.ui.theme.GroupPosition
 import com.ftapps.remft.ui.theme.MarkedShapes
@@ -200,6 +198,7 @@ fun FilesScreen(
     val byId = remember(folders) { folders.associateBy { it.id } }
     val trail = path.mapNotNull { byId[it] }
     val message: (String) -> Unit = { text -> scope.launch { snackbar.showSnackbar(text) } }
+    val bottomInset = sectionBottomInset(bottomPadding)
     val resources = LocalResources.current
     val sync = env.oneDriveSync
     if (sync != null) {
@@ -222,10 +221,13 @@ fun FilesScreen(
         val valid = path.takeWhile { it in byId }
         if (valid.size != path.size) path = valid
     }
+    val closeSearch = {
+        searching = false
+        query = ""
+    }
     BackHandler(enabled = searching || (!showSources && path.isNotEmpty())) {
         if (searching) {
-            searching = false
-            query = ""
+            closeSearch()
         } else {
             path = path.dropLast(1)
         }
@@ -237,8 +239,7 @@ fun FilesScreen(
             env.requests.take(id)
             return@LaunchedEffect
         }
-        query = ""
-        searching = false
+        closeSearch()
         if (row.targetType == "workspace") {
             showSources = false
             path = env.files.folderChain(row.folderId).map { it.id }
@@ -246,7 +247,8 @@ fun FilesScreen(
             showSources = true
         }
         highlighted = id
-        if (row.isImage()) ui.viewer = ViewerRequest(listOf(id), 0)
+        ui.dialog = null
+        ui.viewer = if (row.isImage()) ViewerRequest(listOf(id), 0) else null
         env.requests.take(id)
     }
 
@@ -254,47 +256,26 @@ fun FilesScreen(
         containerColor = RemftTheme.tonal.level0,
         snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = bottomPadding)) { RemftSnackbar(it) } },
         topBar = {
-            TopAppBar(
-                title = {
-                    if (searching) {
-                        TextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            placeholder = { Text(stringResource(R.string.files_searchHint)) },
-                            singleLine = true,
-                            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                            shape = MarkedShapes.pill,
-                            textStyle = MaterialTheme.typography.bodyLarge,
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = RemftTheme.tonal.level2,
-                                unfocusedContainerColor = RemftTheme.tonal.level2,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent,
-                            ),
-                            modifier = Modifier.fillMaxWidth().padding(end = Space.x1).testTag("files-search"),
-                        )
-                    } else {
-                        Text(stringResource(R.string.nav_files), style = MaterialTheme.typography.titleLarge)
-                    }
-                },
-                navigationIcon = {
-                    if (searching) {
-                        RemftIconButton(icon = Icons.AutoMirrored.Filled.ArrowBack, label = stringResource(R.string.files_closeSearch), onClick = {
-                            searching = false
-                            query = ""
-                        }, modifier = Modifier.testTag("files-search-close"))
-                    }
-                },
-                actions = {
-                    if (!searching) {
+            if (searching) {
+                SearchTopBar(
+                    query = query,
+                    onQueryChange = { query = it },
+                    hint = stringResource(R.string.files_searchHint),
+                    tag = "files-search",
+                    closeLabel = stringResource(R.string.files_closeSearch),
+                    onClose = closeSearch,
+                )
+            } else {
+                RemftTopBar(
+                    title = stringResource(R.string.nav_files),
+                    actions = {
                         RemftIconButton(icon = Icons.Outlined.Search, label = stringResource(R.string.common_search), onClick = { searching = true }, modifier = Modifier.testTag("files-search-open"))
-                    }
-                    if (sync != null) SyncNowAction(sync)
-                    SortMenu(sort) { next -> scope.launch { env.settings.set(SettingKeys.FilesSort.name, next.encode()) } }
-                    RemftIconButton(icon = Icons.Outlined.Settings, label = stringResource(R.string.settings_title), onClick = onOpenSettings, modifier = Modifier.testTag("open-settings"))
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent),
-            )
+                        if (sync != null) SyncNowAction(sync)
+                        SortMenu(sort) { next -> scope.launch { env.settings.set(SettingKeys.FilesSort.name, next.encode()) } }
+                        RemftIconButton(icon = Icons.Outlined.Settings, label = stringResource(R.string.settings_title), onClick = onOpenSettings, modifier = Modifier.testTag("open-settings"))
+                    },
+                )
+            }
         },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()).testTag("screen-files"), contentAlignment = Alignment.TopCenter) {
@@ -335,7 +316,7 @@ fun FilesScreen(
                         query = query,
                         format = format,
                         highlighted = highlighted,
-                        bottomPadding = bottomPadding,
+                        bottomPadding = bottomInset,
                         onGoToSource = { entry -> if (entry.sourceType == "task") onOpenTask(entry.file.targetId) else onOpenNote(entry.file.targetId) },
                     )
                 } else {
@@ -350,8 +331,12 @@ fun FilesScreen(
                         query = query,
                         format = format,
                         highlighted = highlighted,
-                        bottomPadding = bottomPadding,
+                        bottomPadding = bottomInset,
                         onPath = { path = it },
+                        onOpenFolder = { folderPath ->
+                            path = folderPath
+                            if (query.isNotBlank()) closeSearch()
+                        },
                         onMessage = message,
                     )
                 }
@@ -442,15 +427,28 @@ private fun FoldersLayer(
     highlighted: String?,
     bottomPadding: Dp,
     onPath: (List<String>) -> Unit,
+    onOpenFolder: (List<String>) -> Unit,
     onMessage: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val folderId = trail.lastOrNull()?.id
+    val searching = query.isNotBlank()
     val folderFiles by remember(env) { env.files.watchFolderFileCounts() }.collectAsState(emptyMap())
-    val level =folders.filter { it.parentId == folderId && SearchMatch.matchesSearch(query, listOf(it.name)) }
-        .sortedWith(FileSort.folderComparator(sort))
-    val files = workspaceFiles.filter { it.folderId == folderId && SearchMatch.matchesSearch(query, listOf(it.name)) }
-        .sortedWith(FileSort.comparator(sort))
+    val inside = remember(folders, folderId, searching) {
+        if (searching) FolderTree.below(folders, folderId) else folders.filter { it.parentId == folderId }
+    }
+    val level = remember(inside, query, sort) {
+        inside.filter { SearchMatch.matchesSearch(query, listOf(it.name)) }.sortedWith(FileSort.folderComparator(sort))
+    }
+    val files = remember(workspaceFiles, inside, folderId, query, sort) {
+        val searched = if (searching) inside.mapTo(mutableSetOf(folderId)) { it.id } else setOf(folderId)
+        workspaceFiles.filter { it.folderId in searched && SearchMatch.matchesSearch(query, listOf(it.name)) }
+            .sortedWith(FileSort.comparator(sort))
+    }
+    val byId = remember(folders) { folders.associateBy { it.id } }
+    val root = stringResource(R.string.nav_files)
+    fun locationOf(parentId: String?): String? =
+        if (searching) (listOf(root) + FolderTree.chain(byId, parentId).map { it.name }).joinToString(" › ") else null
     val uploads = jobs.filter { it.target.targetType == "workspace" && it.target.folderId == folderId }
     val pickFailed = stringResource(R.string.file_pickFailed)
     val moveText = stringResource(R.string.files_moveTo)
@@ -459,12 +457,16 @@ private fun FoldersLayer(
         val at = files.indexOfFirst { it.id == highlighted }
         if (at >= 0) listState.animateScrollToItem(level.size + uploads.size + at)
     }
+    val crumbScroll = rememberScrollState()
+    LaunchedEffect(folderId, crumbScroll.maxValue) {
+        if (crumbScroll.maxValue != Int.MAX_VALUE) crumbScroll.animateScrollTo(crumbScroll.maxValue)
+    }
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Space.x4),
+            Modifier.fillMaxWidth().horizontalScroll(crumbScroll).padding(horizontal = Space.x4),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Crumb(stringResource(R.string.nav_files), current = trail.isEmpty(), tag = "crumb-root") { onPath(emptyList()) }
+            Crumb(root, current = trail.isEmpty(), tag = "crumb-root") { onPath(emptyList()) }
             trail.forEachIndexed { index, folder ->
                 Icon(
                     CrumbArrow,
@@ -499,16 +501,13 @@ private fun FoldersLayer(
             )
         }
         if (level.isEmpty() && files.isEmpty() && uploads.isEmpty()) {
-            if (query.isNotBlank()) {
-                IllustratedEmptyState(EmptyIllustration.Files,
-                    
-                    stringResource(R.string.home_searchEmptyTitle),
-                    stringResource(R.string.home_searchEmptyBody).fill("query" to query.trim()),
-                    Modifier.testTag("files-empty"),
-                )
-            } else {
-                IllustratedEmptyState(EmptyIllustration.Files, stringResource(R.string.files_emptyTitle), stringResource(R.string.files_emptyBody), Modifier.testTag("files-empty"))
-            }
+            FilesEmptyState(
+                query = query,
+                title = stringResource(R.string.files_emptyTitle),
+                body = stringResource(R.string.files_emptyBody),
+                bottomPadding = bottomPadding,
+                tag = "files-empty",
+            )
             return@Column
         }
         LazyColumn(
@@ -524,8 +523,9 @@ private fun FoldersLayer(
                     folder,
                     count,
                     position = groupPosition(index, level.size),
-                    onOpen = { onPath(trail.map { it.id } + folder.id) },
+                    onOpen = { onOpenFolder(FolderTree.chain(byId, folder.id).map { it.id }) },
                     onMore = { ui.dialog = FileDialog.FolderActions(folder) },
+                    location = locationOf(folder.parentId),
                 )
             }
             itemsIndexed(uploads, key = { _, it -> "upload-${it.localId}" }) { index, job ->
@@ -542,6 +542,7 @@ private fun FoldersLayer(
                         env = env,
                         format = format,
                         highlighted = row.id == highlighted,
+                        location = locationOf(row.folderId),
                         onOpen = { ui.open(row, files) },
                         onMore = {
                             ui.dialog = FileDialog.Actions(
@@ -562,19 +563,34 @@ private fun FoldersLayer(
 }
 
 @Composable
-private fun FolderRowCard(folder: FolderEntity, count: Int, position: GroupPosition, onOpen: () -> Unit, onMore: () -> Unit) {
-    FileCardContainer(position, "folder-row-${folder.id}") {
-        FolderRowContent(folder.name, pluralStringResource(R.plurals.lowui_folderItems, count, count), folder.id, onOpen, onMore)
+private fun FilesEmptyState(query: String, title: String, body: String, bottomPadding: Dp, tag: String) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = bottomPadding + Space.x4)) {
+        IllustratedEmptyState(
+            EmptyIllustration.Files,
+            if (query.isBlank()) title else stringResource(R.string.home_searchEmptyTitle),
+            if (query.isBlank()) body else stringResource(R.string.home_searchEmptyBody).fill("query" to query.trim()),
+            Modifier.testTag(tag),
+        )
     }
 }
 
 @Composable
-private fun FolderRowContent(name: String, subtitle: String, id: String, onOpen: () -> Unit, onMore: () -> Unit) {
+private fun FolderRowCard(folder: FolderEntity, count: Int, position: GroupPosition, onOpen: () -> Unit, onMore: () -> Unit, location: String?) {
+    FileCardContainer(position, "folder-row-${folder.id}") {
+        FolderRowContent(folder.name, pluralStringResource(R.plurals.lowui_folderItems, count, count), folder.id, onOpen, onMore, location)
+    }
+}
+
+@Composable
+private fun FolderRowContent(name: String, subtitle: String, id: String, onOpen: () -> Unit, onMore: () -> Unit, location: String? = null) {
     FileRowLayout(
         leading = { FolderLeadingTile() },
         title = name,
         onClick = onOpen,
-        below = { Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+        below = {
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (location != null) LocationLine(location, "folder-path-$id")
+        },
         trailing = {
             RemftIconButton(icon = Icons.Outlined.MoreHoriz, label = stringResource(R.string.files_folderActions), onClick = onMore, modifier = Modifier.testTag("folder-menu-$id"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         },
@@ -623,16 +639,13 @@ private fun SourcesLayer(
         if (at >= 0) listState.animateScrollToItem(at)
     }
     if (visible.isEmpty()) {
-        if (query.isBlank()) {
-            IllustratedEmptyState(EmptyIllustration.Files, stringResource(R.string.files_noSourcesTitle), stringResource(R.string.files_noSourcesBody), Modifier.testTag("sources-empty"))
-        } else {
-            IllustratedEmptyState(EmptyIllustration.Files,
-                
-                stringResource(R.string.home_searchEmptyTitle),
-                stringResource(R.string.home_searchEmptyBody).fill("query" to query.trim()),
-                Modifier.testTag("sources-empty"),
-            )
-        }
+        FilesEmptyState(
+            query = query,
+            title = stringResource(R.string.files_noSourcesTitle),
+            body = stringResource(R.string.files_noSourcesBody),
+            bottomPadding = bottomPadding,
+            tag = "sources-empty",
+        )
         return
     }
     LazyColumn(

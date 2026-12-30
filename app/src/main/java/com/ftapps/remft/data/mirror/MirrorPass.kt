@@ -40,6 +40,8 @@ class MirrorPass(
     private val vacated = LinkedHashSet<String>()
     private var lookups = 0
     private var recycling = false
+    private var swept = false
+    private var leftoversWaiting = false
     var foldersMoved = 0
         private set
     var filesMoved = 0
@@ -49,6 +51,8 @@ class MirrorPass(
     var recycled = 0
         private set
     var failed = 0
+        private set
+    var missingOnPhone = 0
         private set
 
     suspend fun load(): Map<String, MirrorFolder> {
@@ -556,6 +560,9 @@ class MirrorPass(
         goneRows(layout, needed)
         val current = if (sweepOnce(layout, needed)) placeAgain(layout) else needed
         tidyBin(layout, current)
+        if (swept && layout.complete && !leftoversWaiting) {
+            store.set(SettingKeys.MirrorReviewSweptAt.name, UtcText.format(clock()))
+        }
     }
 
     private suspend fun placeAgain(layout: MirrorLayout): Map<String, String> {
@@ -587,7 +594,7 @@ class MirrorPass(
                 }
                 true
             }
-            if (ok) vacated.remove(start)
+            if (ok) vacated.remove(start) else leftoversWaiting = true
         }
     }
 
@@ -614,7 +621,10 @@ class MirrorPass(
                 save()
                 continue
             }
-            if (holdsNeeded(key, layout)) continue
+            if (holdsNeeded(key, layout)) {
+                if ((needed.values + layout.folders.values).none { MirrorPaths.isUnder(it, st.path) }) leftoversWaiting = true
+                continue
+            }
             if (needed.values.any { MirrorPaths.isUnder(it, st.path) }) {
                 f.remove(key)
                 save()
@@ -624,12 +634,16 @@ class MirrorPass(
                 r.state == MirrorState.UPLOADING && r.updatedAt?.isAfter(stale) == true &&
                     r.remotePath?.let { MirrorPaths.isUnder(it, st.path) } == true
             }
-            if (busy) continue
+            if (busy) {
+                leftoversWaiting = true
+                continue
+            }
             stopIfPast()
-            attempt("mirror.review_failed") {
+            val ok = attempt("mirror.review_failed") {
                 if (recycleEmpty(st.itemId, st.path)) vacate(st.path) else goneToReview(key)
                 true
             }
+            if (!ok) leftoversWaiting = true
         }
     }
 
@@ -640,7 +654,10 @@ class MirrorPass(
         val inUse = needed.keys.mapNotNull { rows[it]?.itemId }.toSet()
         for (row in rows.values) {
             if (needed.containsKey(row.localPath)) continue
-            if (row.state == MirrorState.UPLOADING && row.updatedAt?.isAfter(stale) == true) continue
+            if (row.state == MirrorState.UPLOADING && row.updatedAt?.isAfter(stale) == true) {
+                leftoversWaiting = true
+                continue
+            }
             val path = row.remotePath
             if (path == null || !MirrorPaths.isReviewPath(path)) {
                 val itemId = row.itemId?.takeIf { it.isNotEmpty() }
@@ -657,7 +674,10 @@ class MirrorPass(
                         }
                         true
                     }
-                    if (!ok) continue
+                    if (!ok) {
+                        leftoversWaiting = true
+                        continue
+                    }
                 }
             }
             io { sql.exec("DELETE FROM file_mirrors WHERE local_path = ?", arrayOf(row.localPath)) }
@@ -670,9 +690,7 @@ class MirrorPass(
             log.info("mirror.review_sweep_skipped")
             return false
         }
-        val corrected = sweep(layout, needed)
-        store.set(SettingKeys.MirrorReviewSweptAt.name, UtcText.format(clock()))
-        return corrected
+        return sweep(layout, needed).also { swept = true }
     }
 
     private suspend fun sweep(layout: MirrorLayout, needed: Map<String, String>): Boolean {
@@ -683,12 +701,16 @@ class MirrorPass(
         val strays = ArrayList<Pair<String, String>>()
         val shells = LinkedHashMap<String, String>()
         val holding = HashSet<String>()
+        val seen = HashSet<String>()
+        val unknownCopies = HashMap<String, RemoteEntry>()
+        var listedAll = true
         var corrected = false
         val pending = ArrayDeque(listOf(MirrorPaths.ROOT))
         while (pending.isNotEmpty()) {
             val at = pending.removeFirst()
-            val entries: List<RemoteEntry> = remote.listFolder(at).orEmpty()
-            for (e in entries) {
+            val entries: List<RemoteEntry>? = remote.listFolder(at)
+            if (entries == null && at != MirrorPaths.ROOT) listedAll = false
+            for (e in entries.orEmpty()) {
                 val path = "$at/${e.name}"
                 if (e.isFolder) {
                     pending.addLast(path)
@@ -698,6 +720,7 @@ class MirrorPass(
                 }
                 val known = byItem[e.id]
                 if (known != null) {
+                    seen.add(e.id)
                     if (known.remotePath != path) {
                         setPath(known.localPath, path)
                         corrected = true
@@ -705,12 +728,19 @@ class MirrorPass(
                     holding.add(at)
                     continue
                 }
+                unknownCopies[path.lowercase()] = e
                 if (MirrorPaths.isReviewPath(path) || path.lowercase() in keepPaths) {
                     holding.add(at)
                     continue
                 }
                 strays.add(e.id to path)
             }
+        }
+        if (listedAll) {
+            val unseen = rows.values.filter { it.localPath in needed && it.state == MirrorState.MIRRORED && it.itemId.orEmpty() !in seen }
+            markUnseen(unseen, needed, unknownCopies)
+        } else {
+            leftoversWaiting = true
         }
         val wanted = layout.folders.values + placed().values.map { it.path } + kept
         val moved = ArrayList<String>()
@@ -734,6 +764,34 @@ class MirrorPass(
             }
         }
         return corrected
+    }
+
+    private suspend fun markUnseen(rows: List<MirrorRecord>, needed: Map<String, String>, unknownCopies: Map<String, RemoteEntry>) {
+        var onPhone = 0
+        var notOnPhone = 0
+        for (row in rows) {
+            val path = row.remotePath
+            val there = path?.let { unknownCopies[it.lowercase()] }
+            if (there != null && there.size == row.sizeBytes) {
+                io { sql.exec("UPDATE file_mirrors SET item_id = ? WHERE local_path = ?", arrayOf(there.id, row.localPath)) }
+                continue
+            }
+            if (path != null && there != null && !MirrorPaths.isReviewPath(path) && !setAside(there, path)) {
+                leftoversWaiting = true
+                continue
+            }
+            markGone(row, needed.getValue(row.localPath))
+            if (File(filesDir, row.localPath).isFile) onPhone++ else notOnPhone++
+        }
+        if (onPhone + notOnPhone > 0) log.warn("mirror.missing_in_onedrive", fields = mapOf("files" to onPhone, "notOnPhone" to notOnPhone))
+        missingOnPhone += onPhone
+    }
+
+    private suspend fun setAside(copy: RemoteEntry, path: String): Boolean = attempt("mirror.review_failed") {
+        stopIfPast()
+        val moved = toReview(copy.id, null, MirrorPaths.reviewPath(path), folder = false) != null
+        if (moved) reviewed++
+        moved
     }
 
     private suspend fun correctFolder(itemId: String, path: String): Boolean {

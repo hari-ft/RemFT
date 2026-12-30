@@ -54,6 +54,7 @@ class BackupService(
     private val closeWait: Duration = Duration.ofSeconds(10),
     private val missingLocalRefs: suspend () -> Map<String, MirrorRef> = { emptyMap() },
     private val restoredFiles: RestoredFilesFetcher? = null,
+    private val stopOneDriveWork: () -> Unit = {},
     private val closeDb: (RemftDatabase) -> Unit = { it.close() },
 ) {
     private val settler = RestoredDataSettler(store, log, clock)
@@ -190,7 +191,9 @@ class BackupService(
         try {
             onStage(RestoreStage.Tasks)
             log.info("backup.restore_started", mapOf("files" to backup.manifest.fileCount, "oldApp" to (backup.oldApp != null)))
-            hold = locks().beginRestore(restoreLockWait)
+            hold = locks().beginRestore(restoreLockWait) {
+                runCatching { stopOneDriveWork() }.onFailure { log.warn("backup.stop_onedrive_failed", it) }
+            }
             holder.saveOpenWork()
             if (!closeDatabase()) {
                 log.warn("backup.restore_db_close_timeout")
@@ -210,9 +213,6 @@ class BackupService(
                 log.info("oldbackup.restored", mapOf("appVersion" to old.appVersion, "format" to old.format, "files" to backup.manifest.fileCount))
             }
             runCatching { recordRestoredBackupDate(backup.manifest.createdAt) }.onFailure { log.warn("backup.restored_date_failed", it) }
-            backup.settings?.let { settings ->
-                runCatching { RestoreSettings.hold(store, settings) }.onFailure { log.warn("backup.restore_settings_hold_failed", it) }
-            }
             if (restoredFiles != null && backup.manifest.listedOnly.isNotEmpty()) {
                 onStage(RestoreStage.Files)
                 try {
@@ -222,7 +222,6 @@ class BackupService(
                 }
             }
             onStage(RestoreStage.Settings)
-            runCatching { RestoreSettings.applyPending(store) }.onFailure { log.warn("backup.restore_settings_apply_failed", it) }
         } finally {
             runCatching { backup.discard() }.onFailure { log.warn("backup.restore_discard_failed", it) }
             runCatching { hold?.release() }.onFailure { log.warn("backup.restore_lock_release_failed", it) }

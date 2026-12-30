@@ -1,6 +1,7 @@
 package com.ftapps.remft.ui.share
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.NoteAdd
 import androidx.compose.material.icons.automirrored.outlined.StickyNote2
@@ -37,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +55,8 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import com.ftapps.remft.R
 import com.ftapps.remft.data.alarm.AppLogs
@@ -79,9 +85,8 @@ import kotlinx.coroutines.launch
 
 private enum class ShareStep { Overview, Folder, Task, Note }
 
-private sealed interface NewTaskRequest {
-    data class WithFiles(val picks: List<PickedFile>) : NewTaskRequest
-    data class WithTitle(val title: String) : NewTaskRequest
+class SharedTaskFiles : ViewModel() {
+    var picks by mutableStateOf<List<PickedFile>?>(null)
 }
 
 object ShareDestinations {
@@ -107,14 +112,16 @@ fun ShareInHost(
 ) {
     val context = LocalContext.current
     val state by inbox.state.collectAsState()
-    var newTask by remember { mutableStateOf<NewTaskRequest?>(null) }
+    val taskFiles: SharedTaskFiles = viewModel { SharedTaskFiles() }
+    var taskTitle by rememberSaveable { mutableStateOf<String?>(null) }
     val message: (String) -> Unit = onMessage ?: { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
-    when (val request = newTask) {
-        is NewTaskRequest.WithFiles -> TaskCreateSheet(onDismiss = { newTask = null }, initialPicks = request.picks)
-        is NewTaskRequest.WithTitle -> TaskCreateSheet(onDismiss = { newTask = null }, initialTitle = request.title)
-        null -> Unit
+    val picks = taskFiles.picks
+    val title = taskTitle
+    when {
+        picks != null -> TaskCreateSheet(onDismiss = { taskFiles.picks = null }, initialPicks = picks)
+        title != null -> TaskCreateSheet(onDismiss = { taskTitle = null }, initialTitle = title)
     }
-    if (!ready || newTask != null) return
+    if (!ready || picks != null || title != null) return
     when (val current = state) {
         null -> Unit
         is ShareState.Copying -> CopyingSheet(current.count, onCancel = inbox::dismiss)
@@ -124,7 +131,11 @@ fun ShareInHost(
             files = files,
             tasks = tasks,
             notes = notes,
-            onNewTask = { newTask = it },
+            onNewTask = { inbox.handOff().takeIf { it.isNotEmpty() }?.let { taskFiles.picks = it } },
+            onTextTask = {
+                inbox.dismiss()
+                taskTitle = ShareDestinations.taskTitleFrom(current.intake.text.orEmpty())
+            },
             onOpenTask = onOpenTask,
             onMessage = message,
         )
@@ -151,13 +162,15 @@ private fun ShareInSheet(
     files: FilesEnvironment,
     tasks: TasksEnvironment,
     notes: NotesRepository?,
-    onNewTask: (NewTaskRequest) -> Unit,
+    onNewTask: () -> Unit,
+    onTextTask: () -> Unit,
     onOpenTask: (String) -> Unit,
     onMessage: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val resources = LocalResources.current
-    var step by remember(intake) { mutableStateOf(ShareStep.Overview) }
+    var step by rememberSaveable(intake) { mutableStateOf(ShareStep.Overview) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val count = intake.items.size
     val failed = stringResource(R.string.sharein_failed)
     fun deliver(target: suspend () -> UploadTarget, done: String) {
@@ -179,23 +192,28 @@ private fun ShareInSheet(
         }
     }
     RemftBottomSheet(
-        onDismissRequest = inbox::dismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        onDismissRequest = {
+            if (step == ShareStep.Overview) {
+                inbox.dismiss()
+            } else {
+                step = ShareStep.Overview
+                scope.launch { sheetState.show() }
+            }
+        },
+        sheetState = sheetState,
         modifier = Modifier.testTag("sharein-sheet"),
     ) {
+        BackHandler(enabled = step != ShareStep.Overview) { step = ShareStep.Overview }
         Column(Modifier.navigationBarsPadding().padding(bottom = Space.x3)) {
             when (step) {
                 ShareStep.Overview -> Overview(
                     intake = intake,
                     notesAvailable = notes != null,
                     onFolder = { step = ShareStep.Folder },
-                    onNewTask = { onNewTask(NewTaskRequest.WithFiles(inbox.handOff())) },
+                    onNewTask = onNewTask,
                     onTask = { step = ShareStep.Task },
                     onNote = { step = ShareStep.Note },
-                    onTextTask = {
-                        inbox.dismiss()
-                        onNewTask(NewTaskRequest.WithTitle(ShareDestinations.taskTitleFrom(intake.text.orEmpty())))
-                    },
+                    onTextTask = onTextTask,
                     onTextNote = {
                         val repository = notes ?: return@Overview
                         val text = intake.text.orEmpty()
@@ -266,7 +284,7 @@ private fun Overview(
     onTextTask: () -> Unit,
     onTextNote: () -> Unit,
     onClose: () -> Unit,
-) {
+) = Column(Modifier.verticalScroll(rememberScrollState())) {
     Heading(stringResource(R.string.sharein_title))
     LazyColumn(Modifier.heightIn(max = 260.dp).testTag("sharein-items")) {
         items(intake.items, key = { it.file.path }) { item ->
@@ -358,8 +376,8 @@ private fun Destination(icon: ImageVector, label: String, tag: String, onClick: 
 private fun FolderStep(files: FilesEnvironment, onNewFolder: (String) -> Unit, onPick: (String?) -> Unit) {
     val folders by remember(files) { files.files.watchFolders() }.collectAsState(emptyList())
     val entries = remember(folders) { FolderTree.flatten(folders, null) }
-    var naming by remember { mutableStateOf(false) }
-    var name by remember { mutableStateOf("") }
+    var naming by rememberSaveable { mutableStateOf(false) }
+    var name by rememberSaveable { mutableStateOf("") }
     Heading(stringResource(R.string.sharein_pickFolder))
     if (naming) {
         Row(Modifier.fillMaxWidth().padding(horizontal = Space.x4), verticalAlignment = Alignment.CenterVertically) {
@@ -402,7 +420,7 @@ private fun FolderStep(files: FilesEnvironment, onNewFolder: (String) -> Unit, o
 @Composable
 private fun TaskStep(tasks: TasksEnvironment, onPick: (String) -> Unit) {
     val all by remember(tasks) { ShareDestinations.openTasks(tasks) }.collectAsState(emptyList())
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     val shown = all.filter { ShareDestinations.matches(it.title, query) }
     Heading(stringResource(R.string.sharein_pickTask))
     SearchField(query, "sharein-task-search") { query = it }
@@ -417,7 +435,7 @@ private fun TaskStep(tasks: TasksEnvironment, onPick: (String) -> Unit) {
 @Composable
 private fun NoteStep(notes: NotesRepository?, onNew: () -> Unit, onPick: (String) -> Unit) {
     val all by remember(notes) { notes?.observeList() ?: flowOf(emptyList<NoteEntity>()) }.collectAsState(emptyList())
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     val shown = all.filter { !it.isArchived && ShareDestinations.matches(it.title, query) }
     Heading(stringResource(R.string.sharein_pickNote))
     SearchField(query, "sharein-note-search") { query = it }

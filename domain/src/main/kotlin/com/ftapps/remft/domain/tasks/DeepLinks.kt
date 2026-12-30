@@ -76,7 +76,7 @@ object DeepLinks {
 
     private fun decode(segment: String): String =
         try {
-            URLDecoder.decode(segment.replace("+", "%2B"), Charsets.UTF_8)
+            URLDecoder.decode(segment.replace("+", "%2B"), "UTF-8")
         } catch (_: IllegalArgumentException) {
             segment
         }

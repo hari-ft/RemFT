@@ -53,7 +53,7 @@ import java.time.format.TextStyle as JavaTextStyle
 import java.util.Locale
 
 @Composable
-private fun cappedSize(size: TextUnit, maxScale: Float): TextUnit {
+internal fun cappedSize(size: TextUnit, maxScale: Float): TextUnit {
     val scale = LocalDensity.current.fontScale
     return if (scale <= maxScale) size else (size.value * maxScale / scale).sp
 }

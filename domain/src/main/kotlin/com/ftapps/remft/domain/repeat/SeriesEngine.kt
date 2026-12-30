@@ -65,6 +65,18 @@ class SeriesEngine(
             return next
         }
 
+        internal fun ruleKeepingDay(rule: RepeatRule, anchor: String, start: String): RepeatRule {
+            if (rule.isAfterCompletion || rule.freq == RepeatFreq.Daily || rule.freq == RepeatFreq.Weekly) return rule
+            if (rule.byMonthDay.isNotEmpty() || rule.byWeekday.isNotEmpty()) return rule
+            val from = RepeatDays.parseKey(anchor)
+            if (RepeatDays.parseKey(start).dayOfMonth == from.dayOfMonth) return rule
+            val yearlyWithoutMonth = rule.freq == RepeatFreq.Yearly && rule.byMonth.isEmpty()
+            return rule.copy(
+                byMonthDay = listOf(from.dayOfMonth),
+                byMonth = if (yearlyWithoutMonth) listOf(from.monthValue) else rule.byMonth,
+            )
+        }
+
         internal fun shiftedStart(rule: RepeatRule, anchor: String, day: String): String {
             if (day <= anchor) return day
             val n = rule.interval
@@ -191,19 +203,15 @@ class SeriesEngine(
 
     fun stop(state: SeriesState, seriesId: String, fromDay: String? = null, keepTaskId: String? = null): SeriesChangeSet {
         val w = SeriesWorking(state, now)
-        val s = w.series[seriesId]
-        if (s == null) {
-            w.deleteSeries(seriesId)
-            return w.changes()
-        }
-        val from = fromDay ?: window(s).from
-        val keepHead = s.readableRule?.isAfterCompletion == true && fromDay == null
-        val rows = w.rowsOf(s.id).toMutableList()
+        val rows = w.rowsOf(seriesId).toMutableList()
         val detach: (OccurrenceRow) -> OccurrenceRow = { it.copy(seriesId = null, occurrenceDate = null, spawnedFromTaskId = null) }
         if (keepTaskId != null && rows.any { it.id == keepTaskId }) {
             w.writeRow(keepTaskId, change = detach)
             rows.removeAll { it.id == keepTaskId }
         }
+        val s = w.series[seriesId] ?: return w.changes()
+        val from = fromDay ?: window(s).from
+        val keepHead = s.readableRule?.isAfterCompletion == true && fromDay == null
         if (keepHead) {
             rows.filter { it.status !in Finished }.forEach { w.writeRow(it.id, change = detach) }
         } else {
@@ -227,7 +235,7 @@ class SeriesEngine(
         if (after.seriesId == null) return w.changes()
         if (before.status != "completed" && after.status == "completed") {
             spawnAfterCompletion(w, after)
-        } else if (before.status == "completed" && after.status != "completed") {
+        } else if (before.status in Finished && after.status !in Finished) {
             retractSpawn(w, after)
         }
         return w.changes()
@@ -505,7 +513,7 @@ class SeriesEngine(
             private val time: LocalTime? = newDue?.let { clockOf(it, tz) }
             private val remindEdited = edit.remindAt != null
             private val newRemind: Instant? = edit.remindAt?.value
-            private val clock: LocalTime = time ?: clockOf(task.dueAt ?: s.anchorAt, tz)
+            private val clock: LocalTime = time ?: clockOf(s.anchorAt, tz)
             private var template: SeriesTemplate = s.template
             private var remindBefore: Int? = null
             private val rule = s.rule
@@ -725,8 +733,8 @@ class SeriesEngine(
                 val later = w.rowsOf(s.id).filter { it.id != task.id && it.occurrenceDate != null && it.occurrenceDate >= cut }
                 val finishedLater = later.filter { it.status in Finished }
                 val openLater = later.filter { it.status !in Finished }
-                val nextRule = followed ?: rule
                 val nextStart = moved ?: fromDay
+                val nextRule = followed ?: ruleKeepingDay(rule, anchorDay, nextStart)
                 var nextEnd = nextRule.end
                 val end = rule.end
                 if (end is RepeatEnd.Count) {

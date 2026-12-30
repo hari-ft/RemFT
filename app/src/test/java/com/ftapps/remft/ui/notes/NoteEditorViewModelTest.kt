@@ -11,6 +11,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.ftapps.remft.data.notes.NotesRepository
+import com.ftapps.remft.domain.notes.NoteText
+import com.ftapps.remft.ui.notes.editor.ExternalMessage
 import com.ftapps.remft.ui.notes.editor.LoadState
 import com.ftapps.remft.ui.notes.editor.NoteEditorViewModel
 import kotlinx.coroutines.CompletableDeferred
@@ -48,7 +50,7 @@ class NoteEditorViewModelTest {
         }
     }
 
-    private fun notes() = runBlocking { env.repository.observeList().first() }
+    private fun notes() = runBlocking { env.repository.observeList().first().mapNotNull { env.repository.get(it.id) } }
 
     private fun opened(id: String): NoteEditorViewModel {
         val viewModel = open(id)
@@ -162,6 +164,32 @@ class NoteEditorViewModelTest {
         val all = notes()
         assertEquals(1, all.size)
         assertEquals("second", all[0].contentMarkdown)
+    }
+
+    @Test
+    fun aNewNoteShowsChangesMadeElsewhereOnceItIsSaved() {
+        val viewModel = open(null)
+        viewModel.onSourceChange(TextFieldValue("first"))
+        runBlocking { viewModel.save() }
+        idleUntil { viewModel.updatedAt != null }
+        assertEquals("first", viewModel.source.text)
+        Thread.sleep(5)
+        runBlocking { env.repository.save(viewModel.noteId!!, "Renamed", "changed elsewhere") }
+        idleUntil { viewModel.source.text == "changed elsewhere" }
+        assertEquals("Renamed", viewModel.title.text)
+        assertFalse(viewModel.dirty)
+    }
+
+    @Test
+    fun aFullNoteTakesNoMoreTextAndSaysSo() {
+        val full = "a".repeat(NoteText.MARKDOWN_MAX_BYTES)
+        val viewModel = opened(runBlocking { env.repository.create("Plan", full) })
+        viewModel.onSourceChange(TextFieldValue(full + "b"))
+        assertEquals(ExternalMessage.NoteFull, viewModel.externalMessage)
+        assertTrue(viewModel.source.text == full)
+        assertFalse(viewModel.dirty)
+        viewModel.onSourceChange(TextFieldValue(full.dropLast(1)))
+        assertTrue(viewModel.dirty)
     }
 
     @Test

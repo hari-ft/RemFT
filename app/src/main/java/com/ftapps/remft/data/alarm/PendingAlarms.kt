@@ -55,14 +55,18 @@ data class BookedAlarm(
 }
 
 @Serializable
-private data class PendingFile(val version: Int = 1, val alarms: List<BookedAlarm> = emptyList())
+private data class PendingFile(
+    val version: Int = 1,
+    val alarms: List<BookedAlarm> = emptyList(),
+    val fired: List<BookedAlarm> = emptyList(),
+)
 
 class PendingUnreadable(cause: Throwable) : Exception(cause)
 
 class PendingAlarms(private val file: File) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun read(): Map<Int, BookedAlarm> = synchronized(LOCK) { readLocked() }
+    fun read(): Map<Int, BookedAlarm> = synchronized(LOCK) { readLocked().alarms.associateBy { it.id } }
 
     fun readOrEmpty(): Map<Int, BookedAlarm> = try {
         read()
@@ -70,37 +74,61 @@ class PendingAlarms(private val file: File) {
         emptyMap()
     }
 
+    fun readFired(): List<BookedAlarm> = synchronized(LOCK) { readLockedOrEmpty().fired }
+
+    fun ringPayloads(): List<String> = synchronized(LOCK) {
+        val current = readLockedOrEmpty()
+        (current.alarms + current.fired).map { it.payload }
+    }
+
     fun put(alarm: BookedAlarm) = update { it[alarm.id] = alarm }
 
     fun remove(id: Int) = update { it.remove(id) }
 
-    fun replaceAll(alarms: Collection<BookedAlarm>) = synchronized(LOCK) {
-        writeLocked(alarms.associateBy { it.id })
+    fun markFired(alarms: Collection<BookedAlarm>) = rewrite { current ->
+        val ids = alarms.map { it.id }.toSet()
+        current.copy(
+            alarms = current.alarms.filterNot { it.id in ids },
+            fired = current.fired.filterNot { it.id in ids } + alarms.filter { it.reminderId != null },
+        )
     }
 
-    fun update(change: (MutableMap<Int, BookedAlarm>) -> Unit) = synchronized(LOCK) {
-        val current = try {
-            readLocked().toMutableMap()
-        } catch (_: PendingUnreadable) {
-            LinkedHashMap()
-        }
-        change(current)
-        writeLocked(current)
+    fun retainFired(keep: (BookedAlarm) -> Boolean) {
+        if (readFired().all(keep)) return
+        rewrite { current -> current.copy(fired = current.fired.filter(keep)) }
     }
 
-    private fun readLocked(): Map<Int, BookedAlarm> {
-        if (!file.exists()) return emptyMap()
+    fun replaceAll(alarms: Collection<BookedAlarm>) = rewrite { it.copy(alarms = alarms.toList()) }
+
+    fun update(change: (MutableMap<Int, BookedAlarm>) -> Unit) = rewrite { current ->
+        val alarms = current.alarms.associateByTo(LinkedHashMap<Int, BookedAlarm>()) { it.id }
+        change(alarms)
+        current.copy(alarms = alarms.values.toList())
+    }
+
+    private fun rewrite(change: (PendingFile) -> PendingFile): Unit = synchronized(LOCK) {
+        writeLocked(change(readLockedOrEmpty()))
+    }
+
+    private fun readLockedOrEmpty(): PendingFile = try {
+        readLocked()
+    } catch (_: PendingUnreadable) {
+        PendingFile()
+    }
+
+    private fun readLocked(): PendingFile {
+        if (!file.exists()) return PendingFile()
         return try {
-            json.decodeFromString<PendingFile>(file.readText()).alarms.associateBy { it.id }
+            json.decodeFromString<PendingFile>(file.readText())
         } catch (e: Exception) {
             throw PendingUnreadable(e)
         }
     }
 
-    private fun writeLocked(alarms: Map<Int, BookedAlarm>) {
+    private fun writeLocked(content: PendingFile) {
         file.parentFile?.mkdirs()
         val temp = File(file.parentFile, "${file.name}.part")
-        temp.writeText(json.encodeToString(PendingFile(alarms = alarms.values.sortedBy { it.fireAtMillis })))
+        temp.writeText(json.encodeToString(content.copy(alarms = content.alarms.sortedBy { it.fireAtMillis })))
         if (!temp.renameTo(file)) {
             file.delete()
             temp.renameTo(file)

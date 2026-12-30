@@ -77,6 +77,15 @@ class UploadCenter(
     suspend fun uploadAll(target: UploadTarget, picks: List<PickedFile>): List<String> =
         startAll(target, picks, wantsLink = false).mapNotNull { await(it) }
 
+    suspend fun uploadLinked(target: UploadTarget, picks: List<PickedFile>, onEach: (localId: Long, pick: PickedFile, fileId: String?) -> Unit) {
+        val localIds = startAll(target, picks, wantsLink = true)
+        try {
+            localIds.forEachIndexed { index, localId -> onEach(localId, picks[index], await(localId, claimLink = true)) }
+        } finally {
+            links.update { it.copy(waiting = it.waiting - localIds.toSet()) }
+        }
+    }
+
     fun enqueueAll(target: UploadTarget, picks: List<PickedFile>): List<Long> = startAll(target, picks, wantsLink = false)
 
     suspend fun retry(localId: Long): String? {

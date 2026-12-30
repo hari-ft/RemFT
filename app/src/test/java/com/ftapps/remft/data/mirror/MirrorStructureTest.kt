@@ -1,9 +1,12 @@
 package com.ftapps.remft.data.mirror
 
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.ftapps.remft.data.backup.RestoredDataSettler
+import com.ftapps.remft.data.onedrive.MirrorRemote
 import com.ftapps.remft.data.onedrive.OneDriveRig
+import com.ftapps.remft.data.onedrive.RemoteEntry
 import com.ftapps.remft.data.prefs.SettingsStore
 import com.ftapps.remft.domain.backup.BackupFileEntry
 import com.ftapps.remft.domain.backup.BackupLog
@@ -18,12 +21,16 @@ import com.ftapps.remft.domain.settings.SettingKeys
 import com.ftapps.remft.testing.TestDatabases
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -1070,5 +1077,189 @@ class MirrorStructureTest {
         assertEquals(copy, row("01F2.txt")!!.itemId)
         catchUp()
         assertEquals("Files/Docs/manual (F2).txt", remote.pathOf(copy))
+    }
+
+    private fun tidyUpAgain() = runBlocking { rig.store.remove(SettingKeys.MirrorReviewSweptAt.name) }
+
+    private fun tidiedAt(): String? = runBlocking { rig.store.get(SettingKeys.MirrorReviewSweptAt.name) }
+
+    @Test
+    fun aCancelledSyncRemembersTheFoldersItEmptied() {
+        catchUp()
+        binBill()
+        catchUp()
+        restoreBill()
+        sql.exec(
+            "INSERT INTO file_rows (id, workspace_id, target_type, target_id, name, mime, size_bytes, folder_id, local_path) VALUES " +
+                "('F8', 'WS', 'workspace', 'WS', 'later.txt', 'text/plain', 5, 'D1', '01F8.txt')",
+        )
+        File(filesDir, "01F8.txt").writeBytes("later".toByteArray())
+        val m = mirror()
+        runBlocking {
+            val sync = launch(Dispatchers.Default, start = CoroutineStart.LAZY) { m.catchUp() }
+            remote.onPut = { sync.cancel() }
+            sync.join()
+            assertTrue(sync.isCancelled)
+        }
+        remote.onPut = null
+        assertEquals("Files/Bills/2025/bill (F3).pdf", row("01F3.pdf")!!.remotePath)
+        assertNotNull(runBlocking { rig.store.get(SettingKeys.MirrorBinLeftovers.name) })
+        catchUp()
+        assertTrue(remote.folders().none { it.startsWith("Files/Recycle bin/") })
+        assertEquals(MirrorState.MIRRORED, row("01F8.txt")!!.state)
+        assertNull(runBlocking { rig.store.get(SettingKeys.MirrorBinLeftovers.name) })
+    }
+
+    private class SqlWithAChangeMidway(private val real: MirrorSql, private val change: () -> Unit) : MirrorSql {
+        private var depth = 0
+        private var reached = false
+        private var changed = false
+
+        private fun changeOnce() {
+            if (!reached || changed || depth > 0) return
+            changed = true
+            change()
+        }
+
+        override fun <T> query(sql: String, args: Array<out Any?>, row: (Cursor) -> T): List<T> {
+            if (sql.contains("FROM file_rows")) reached = true
+            changeOnce()
+            return real.query(sql, args, row)
+        }
+
+        override fun exec(sql: String, args: Array<out Any?>) = real.exec(sql, args)
+
+        override fun <T> inTransaction(block: () -> T): T {
+            depth++
+            try {
+                return real.inTransaction(block)
+            } finally {
+                depth--
+                changeOnce()
+            }
+        }
+    }
+
+    @Test
+    fun aFileBinnedWhileTheSyncReadsTheListsKeepsItsCopy() {
+        deleteInOneDrive()
+        catchUp()
+        val id = row("01F3.pdf")!!.itemId!!
+        val midway = SqlWithAChangeMidway(sql) { binBill() }
+        catchUp(FileMirror(midway, remote, filesDir, rig.store, clock = { now }, log = BackupLog.None))
+        assertTrue(remote.exists(id))
+        assertTrue(remote.deletes.isEmpty())
+        assertNotNull(row("01F3.pdf"))
+        catchUp()
+        assertEquals("Files/Recycle bin/Bills/2025/bill (F3).pdf", remote.pathOf(id))
+        assertTrue(remote.deletes.isEmpty())
+    }
+
+    @Test
+    fun aCopyMissingInOneDriveIsUploadedAgainFromThePhone() {
+        catchUp()
+        remote.drop(row("01F2.txt")!!.itemId!!)
+        tidyUpAgain()
+        val result = catchUp()
+        assertEquals(1, result.uploaded)
+        val again = row("01F2.txt")!!
+        assertEquals(MirrorState.MIRRORED, again.state)
+        assertEquals("Files/Docs/manual (F2).txt", remote.pathOf(again.itemId!!))
+        assertNotNull(tidiedAt())
+    }
+
+    @Test
+    fun aFileMissingOnThePhoneAndInOneDriveIsKeptAndReported() {
+        catchUp()
+        remote.drop(row("01F2.txt")!!.itemId!!)
+        File(filesDir, "01F2.txt").delete()
+        tidyUpAgain()
+        val result = catchUp()
+        assertEquals(0, result.uploaded)
+        assertEquals(MirrorState.REMOTE_MISSING, row("01F2.txt")!!.state)
+        assertEquals(1, runBlocking { mirror().counts() }.notFound)
+        assertEquals(1, sql.query("SELECT id FROM file_rows WHERE id = 'F2'") { it.getString(0) }.size)
+        assertTrue(remote.deletes.isEmpty())
+    }
+
+    @Test
+    fun aCopyReplacedByTheSameFileUnderANewIdIsTakenOver() {
+        catchUp()
+        remote.drop(row("01F2.txt")!!.itemId!!)
+        val copy = remote.addFile("Files/Docs/manual (F2).txt", "manual".toByteArray())
+        tidyUpAgain()
+        val puts = remote.puts.size
+        catchUp()
+        assertEquals(copy, row("01F2.txt")!!.itemId)
+        assertEquals(MirrorState.MIRRORED, row("01F2.txt")!!.state)
+        assertEquals("Files/Docs/manual (F2).txt", remote.pathOf(copy))
+        assertEquals(puts, remote.puts.size)
+    }
+
+    @Test
+    fun anUnknownFileInThePlaceOfAMissingCopyGoesToReviewNeededInsteadOfBeingOverwritten() {
+        catchUp()
+        remote.drop(row("01F2.txt")!!.itemId!!)
+        val other = remote.addFile("Files/Docs/manual (F2).txt", "something else".toByteArray())
+        tidyUpAgain()
+        catchUp()
+        assertEquals("Files/reviewneeded/Docs/manual (F2).txt", remote.pathOf(other))
+        val again = row("01F2.txt")!!
+        assertNotEquals(other, again.itemId)
+        assertEquals(MirrorState.MIRRORED, again.state)
+        assertEquals("Files/Docs/manual (F2).txt", remote.pathOf(again.itemId!!))
+    }
+
+    @Test
+    fun aFolderThatCouldNotBeListedMarksNothingAsMissing() {
+        catchUp()
+        remote.drop(row("01F3.pdf")!!.itemId!!)
+        tidyUpAgain()
+        val patchy = object : MirrorRemote by remote {
+            override suspend fun listFolder(path: String): List<RemoteEntry>? =
+                if (path == "Files/Docs") null else remote.listFolder(path)
+        }
+        catchUp(FileMirror(sql, patchy, filesDir, rig.store, clock = { now }, log = BackupLog.None))
+        assertEquals(MirrorState.MIRRORED, row("01F2.txt")!!.state)
+        assertEquals(MirrorState.MIRRORED, row("01F3.pdf")!!.state)
+        assertNull(tidiedAt())
+        assertEquals(1, catchUp().uploaded)
+        assertTrue(remote.exists(row("01F3.pdf")!!.itemId!!))
+        assertNotNull(tidiedAt())
+    }
+
+    @Test
+    fun withDeleteChosenALeftoverThatCouldNotMoveStillGoesToReviewNeeded() {
+        deleteInOneDrive()
+        catchUp()
+        val id = row("01F3.pdf")!!.itemId!!
+        tidyUpAgain()
+        sql.exec("DELETE FROM file_rows WHERE id = 'F3'")
+        remote.failMoves.add(id)
+        catchUp()
+        assertNull(tidiedAt())
+        assertEquals("Files/Bills/2025/bill (F3).pdf", remote.pathOf(id))
+        assertNotNull(row("01F3.pdf"))
+        remote.failMoves.clear()
+        catchUp()
+        assertTrue(remote.deletes.isEmpty())
+        assertEquals("Files/reviewneeded/Bills/2025/bill (F3).pdf", remote.pathOf(id))
+        assertNotNull(tidiedAt())
+    }
+
+    @Test
+    fun aVeryLongNoteInTheBinDoesNotStopTheSync() {
+        catchUp()
+        val id = row("01F3.pdf")!!.itemId!!
+        sql.exec("DELETE FROM file_rows WHERE id = 'F3'")
+        val text = "\u00e9".repeat(1_200_000)
+        val attached = BinFile("F3", "WS", "note", "N1", "bill.pdf", "application/pdf", 3, localPath = "01F3.pdf")
+        putInBin("B9", "note", "N1", BinPayload(notes = listOf(BinNote("N1", "WS", "Trip", contentMarkdown = text)), files = listOf(attached)))
+        val layout = MirrorLayout.read(sql)
+        assertTrue(layout.complete)
+        assertEquals("bill (F3).pdf", layout.files.getValue("01F3.pdf").name)
+        catchUp()
+        assertTrue(remote.pathOf(id)!!.contains("/Trip"))
+        assertFalse(remote.pathOf(id)!!.startsWith("Files/reviewneeded"))
     }
 }

@@ -2,7 +2,6 @@ package com.ftapps.remft.ui.bin
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,14 +16,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.automirrored.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.AutoDelete
 import androidx.compose.material.icons.outlined.CheckCircleOutline
-import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
@@ -34,16 +35,12 @@ import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -54,7 +51,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -75,7 +71,6 @@ import com.ftapps.remft.ui.components.CenteredList
 import com.ftapps.remft.ui.components.ChipRow
 import com.ftapps.remft.ui.components.ChipTone
 import com.ftapps.remft.ui.components.GroupedCardItem
-import com.ftapps.remft.ui.components.MarkedCard
 import com.ftapps.remft.ui.components.RemftDialog
 import com.ftapps.remft.ui.components.RemftIconButton
 import com.ftapps.remft.ui.components.RemftListRow
@@ -91,6 +86,10 @@ import com.ftapps.remft.ui.files.OneDriveNameLine
 import com.ftapps.remft.ui.files.fileDate
 import com.ftapps.remft.ui.files.formatBytes
 import com.ftapps.remft.ui.files.rememberDateFormat
+import com.ftapps.remft.ui.settings.SettingsCard
+import com.ftapps.remft.ui.settings.SettingsItem
+import com.ftapps.remft.ui.settings.SettingsRow
+import com.ftapps.remft.ui.settings.SettingsSwitch
 import com.ftapps.remft.ui.theme.Breakpoints
 import com.ftapps.remft.ui.theme.GroupPosition
 import com.ftapps.remft.ui.theme.MarkedShapes
@@ -187,71 +186,54 @@ private fun BinBody(padding: PaddingValues, snackbar: SnackbarHostState, items: 
 
     CenteredList(padding, Breakpoints.settingsMaxWidth, bottomPadding = Space.x6) {
         item {
-            BinSettingsCard {
-                ListItem(
-                    modifier = Modifier.testTag("bin-enabled"),
-                    leadingContent = { SettingIcon(Icons.Outlined.DeleteOutline) },
-                    headlineContent = { Text(stringResource(R.string.bin_enabled), style = MaterialTheme.typography.titleMedium) },
-                    supportingContent = { Text(stringResource(if (prefs.enabled) R.string.bin_enabledOn else R.string.bin_enabledOff)) },
-                    trailingContent = {
-                        Switch(
-                            checked = prefs.enabled,
-                            onCheckedChange = { next ->
-                                if (!next && list.isNotEmpty()) {
-                                    dialog = BinDialog.TurnOff
-                                } else {
-                                    scope.launch { env.settings.set(SettingKeys.BinEnabled.name, next.toString()) }
-                                }
-                            },
-                            modifier = Modifier.testTag("bin-enabled-switch"),
-                        )
-                    },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            SettingsCard {
+                SettingsItem(
+                    title = stringResource(R.string.bin_enabled),
+                    modifier = Modifier
+                        .testTag("bin-enabled")
+                        .toggleable(value = prefs.enabled, role = Role.Switch) { next ->
+                            if (!next && list.isNotEmpty()) {
+                                dialog = BinDialog.TurnOff
+                            } else {
+                                scope.launch { env.settings.set(SettingKeys.BinEnabled.name, next.toString()) }
+                            }
+                        },
+                    icon = Icons.Outlined.DeleteOutline,
+                    subtitle = stringResource(if (prefs.enabled) R.string.bin_enabledOn else R.string.bin_enabledOff),
+                    trailing = { SettingsSwitch(prefs.enabled, onCheckedChange = null, modifier = Modifier.testTag("bin-enabled-switch")) },
                 )
                 if (prefs.enabled) {
-                    SettingDivider()
-                    ListItem(
-                        modifier = Modifier.testTag("bin-auto-delete"),
-                        leadingContent = { SettingIcon(Icons.Outlined.AutoDelete) },
-                        headlineContent = { Text(stringResource(R.string.bin_autoDelete), style = MaterialTheme.typography.titleMedium) },
-                        supportingContent = {
-                            Text(
-                                if (prefs.autoDelete) {
-                                    stringResource(R.string.bin_autoDeleteOn).fill("n" to prefs.days)
-                                } else {
-                                    stringResource(R.string.bin_autoDeleteOff)
-                                },
-                            )
+                    SettingsItem(
+                        title = stringResource(R.string.bin_autoDelete),
+                        modifier = Modifier
+                            .testTag("bin-auto-delete")
+                            .toggleable(value = prefs.autoDelete, role = Role.Switch) { next ->
+                                scope.launch { env.settings.set(SettingKeys.BinAutoDelete.name, next.toString()) }
+                            },
+                        icon = Icons.Outlined.AutoDelete,
+                        subtitle = if (prefs.autoDelete) {
+                            stringResource(R.string.bin_autoDeleteOn).fill("n" to prefs.days)
+                        } else {
+                            stringResource(R.string.bin_autoDeleteOff)
                         },
-                        trailingContent = {
-                            Switch(
-                                checked = prefs.autoDelete,
-                                onCheckedChange = { next -> scope.launch { env.settings.set(SettingKeys.BinAutoDelete.name, next.toString()) } },
-                                modifier = Modifier.testTag("bin-auto-delete-switch"),
-                            )
-                        },
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        trailing = { SettingsSwitch(prefs.autoDelete, onCheckedChange = null, modifier = Modifier.testTag("bin-auto-delete-switch")) },
                     )
                     if (prefs.autoDelete) {
-                        SettingDivider()
-                        ListItem(
-                            modifier = Modifier.testTag("bin-days").clickable { dialog = BinDialog.Days },
-                            leadingContent = { SettingIcon(Icons.Outlined.Timer) },
-                            headlineContent = { Text(stringResource(R.string.bin_daysTitle), style = MaterialTheme.typography.titleMedium) },
-                            supportingContent = { Text(stringResource(R.string.bin_days).fill("n" to prefs.days)) },
-                            trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        SettingsRow(
+                            Icons.Outlined.Timer,
+                            stringResource(R.string.bin_daysTitle),
+                            stringResource(R.string.bin_days).fill("n" to prefs.days),
+                            "bin-days",
+                            onClick = { dialog = BinDialog.Days },
                         )
                     }
                 }
-                SettingDivider()
-                ListItem(
-                    modifier = Modifier.testTag("bin-onedrive-copy").clickable { dialog = BinDialog.OneDriveCopy },
-                    leadingContent = { SettingIcon(Icons.Outlined.Cloud) },
-                    headlineContent = { Text(stringResource(R.string.bin_oneDriveTitle), style = MaterialTheme.typography.titleMedium) },
-                    supportingContent = { Text(stringResource(copyLabel(deletedCopy))) },
-                    trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                SettingsRow(
+                    Icons.Outlined.Cloud,
+                    stringResource(R.string.bin_oneDriveTitle),
+                    stringResource(copyLabel(deletedCopy)),
+                    "bin-onedrive-copy",
+                    onClick = { dialog = BinDialog.OneDriveCopy },
                 )
             }
             Spacer(Modifier.height(Space.x4))
@@ -385,21 +367,6 @@ private fun kindIcon(kind: String): ImageVector = when (kind) {
 }
 
 @Composable
-private fun BinSettingsCard(content: @Composable () -> Unit) {
-    MarkedCard(Modifier.fillMaxWidth()) { content() }
-}
-
-@Composable
-private fun SettingIcon(icon: ImageVector) {
-    Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-}
-
-@Composable
-private fun SettingDivider() {
-    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(start = 56.dp, end = Space.x3))
-}
-
-@Composable
 private fun BinKindTile(kind: String) {
     val scheme = MaterialTheme.colorScheme
     val semantic = RemftTheme.colors
@@ -478,7 +445,7 @@ private fun DaysDialog(current: Int, onDismiss: () -> Unit, onPick: (Int) -> Uni
         onDismissRequest = onDismiss,
         title = stringResource(R.string.bin_daysTitle),
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 BinSettings.DAY_CHOICES.forEach { days ->
                     Row(
                         Modifier
@@ -518,7 +485,7 @@ private fun OneDriveCopyDialog(current: DeletedCopy, onDismiss: () -> Unit, onPi
         onDismissRequest = onDismiss,
         title = stringResource(R.string.bin_oneDriveTitle),
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Space.x2)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.x2)) {
                 Text(stringResource(R.string.bin_oneDriveIntro), style = MaterialTheme.typography.bodyMedium)
                 DeletedCopy.entries.forEach { copy ->
                     Row(
@@ -563,22 +530,14 @@ private fun BinDarkPreview() {
 @Composable
 private fun BinPreviewContent() {
     Column(Modifier.background(RemftTheme.tonal.level0).padding(Space.x4)) {
-        BinSettingsCard {
-            ListItem(
-                leadingContent = { SettingIcon(Icons.Outlined.DeleteOutline) },
-                headlineContent = { Text("Recycle bin", style = MaterialTheme.typography.titleMedium) },
-                supportingContent = { Text("Deleted items wait here") },
-                trailingContent = { Switch(checked = true, onCheckedChange = {}) },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        SettingsCard {
+            SettingsItem(
+                title = "Recycle bin",
+                icon = Icons.Outlined.DeleteOutline,
+                subtitle = "Deleted items wait here",
+                trailing = { SettingsSwitch(checked = true, onCheckedChange = null) },
             )
-            SettingDivider()
-            ListItem(
-                leadingContent = { SettingIcon(Icons.Outlined.Timer) },
-                headlineContent = { Text("Keep items for", style = MaterialTheme.typography.titleMedium) },
-                supportingContent = { Text("30 days") },
-                trailingContent = { Icon(Icons.Outlined.ChevronRight, contentDescription = null) },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            )
+            SettingsRow(Icons.Outlined.Timer, "Keep items for", "30 days", "preview-days", onClick = {})
         }
         Spacer(Modifier.height(Space.x4))
         BinRow("a", "file", "lease-agreement.pdf", "File · Deleted 20 Nov · 1.2 MB", "28 days left", false, GroupPosition.First, {}, {})

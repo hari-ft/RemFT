@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.net.URI
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.math.max
@@ -385,7 +386,7 @@ object NoteDocx {
             val zip = ZipOutputStream(output)
             fun put(name: String, bytes: ByteArray) {
                 val entry = ZipEntry(name)
-                entry.setTimeLocal(zipTime)
+                entry.time = zipTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
                 zip.putNextEntry(entry)
                 zip.write(bytes)
                 zip.closeEntry()

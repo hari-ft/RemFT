@@ -1,5 +1,6 @@
 package com.ftapps.remft.data.mirror
 
+import com.ftapps.remft.data.notes.LongText
 import com.ftapps.remft.domain.backup.PathText
 import com.ftapps.remft.domain.backup.bin.BinFile
 import com.ftapps.remft.domain.backup.bin.BinPayload
@@ -24,16 +25,24 @@ data class MirrorLayout(
 
     companion object {
         private const val MAX_FOLDER_DEPTH = 12
+        private const val BINNED =
+            "SELECT id, CASE WHEN length(CAST(payload AS BLOB)) > ${LongText.ONE_READ_BYTES} THEN NULL ELSE payload END, local_paths FROM trash_items"
 
-        fun read(sql: MirrorSql): MirrorLayout {
+        private fun longPayload(sql: MirrorSql, id: String): String = LongText.read { start, size ->
+            sql.query("SELECT substr(CAST(payload AS BLOB), $start, $size) FROM trash_items WHERE id = ?", arrayOf(id)) { it.getBlob(0) }.firstOrNull()
+        }
+
+        fun read(sql: MirrorSql): MirrorLayout = sql.inTransaction { readTogether(sql) }
+
+        private fun readTogether(sql: MirrorSql): MirrorLayout {
             val live = sql.query("SELECT id, name, parent_id FROM folders") { c ->
                 c.getString(0) to (c.getString(1) to c.stringOrNull(2))
             }.toMap()
             val payloads = ArrayList<BinPayload>()
             val unreadable = ArrayList<String>()
             var complete = true
-            sql.query("SELECT payload, local_paths FROM trash_items") { c -> c.stringOrNull(0) to c.stringOrNull(1) }.forEach { (payload, paths) ->
-                val parsed = payload?.let { runCatching { BinPayload.parse(it) }.getOrNull() }
+            sql.query(BINNED) { c -> Triple(c.getString(0), c.stringOrNull(1), c.stringOrNull(2)) }.forEach { (id, short, paths) ->
+                val parsed = runCatching { BinPayload.parse(short ?: longPayload(sql, id)) }.getOrNull()
                 if (parsed != null) {
                     payloads.add(parsed)
                 } else {

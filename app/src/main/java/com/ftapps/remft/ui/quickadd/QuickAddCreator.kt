@@ -12,23 +12,35 @@ import com.ftapps.remft.domain.tasks.TaskDefaults
 import com.ftapps.remft.domain.tasks.TaskDraft
 import com.ftapps.remft.domain.tasks.TaskPriority
 import com.ftapps.remft.domain.tasks.TaskStatus
+import java.time.LocalDate
 import java.time.LocalDateTime
 
 class QuickAddCreator(
     private val repository: TasksRepository,
     private val series: SeriesRepository? = null,
 ) {
-    fun options(format: DateFormatId, ignored: Set<String> = emptySet(), capture: Boolean = false): QuickParseOptions =
+    fun options(
+        format: DateFormatId,
+        ignored: Set<String> = emptySet(),
+        capture: Boolean = false,
+        selectedDay: LocalDate? = null,
+    ): QuickParseOptions =
         QuickParseOptions.of(
             repository.now(),
             repository.zone,
             format,
             ignored,
             if (capture) QuickParseOptions.CaptureKinds else QuickTokenKind.entries.toSet(),
+            selectedDay,
         )
 
-    fun parse(text: String, format: DateFormatId, ignored: Set<String> = emptySet(), capture: Boolean = false): QuickParse =
-        QuickAdd.parse(text, options(format, ignored, capture))
+    fun parse(
+        text: String,
+        format: DateFormatId,
+        ignored: Set<String> = emptySet(),
+        capture: Boolean = false,
+        selectedDay: LocalDate? = null,
+    ): QuickParse = QuickAdd.parse(text, options(format, ignored, capture, selectedDay))
 
     fun draftFor(parsed: QuickParse, fallbackDue: LocalDateTime? = null, capture: Boolean = false): TaskDraft {
         if (capture) {

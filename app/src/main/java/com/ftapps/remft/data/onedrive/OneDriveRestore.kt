@@ -11,6 +11,7 @@ import com.ftapps.remft.domain.backup.FileOps
 import com.ftapps.remft.domain.backup.auto.StoredBackup
 import com.ftapps.remft.domain.settings.SettingKeys
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
@@ -88,7 +89,7 @@ class OneDriveRestoredFiles(
             if (failed == 0 && done == pending.size) store.remove(SettingKeys.MirrorDownloadsPending.name)
             log.info("backup.restore_files", mapOf("done" to done, "failed" to failed, "total" to pending.size))
         } finally {
-            withContext(Dispatchers.IO) { sql.close() }
+            withContext(NonCancellable + Dispatchers.IO) { sql.close() }
         }
     }
 }

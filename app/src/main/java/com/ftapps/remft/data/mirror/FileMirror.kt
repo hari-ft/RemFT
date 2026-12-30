@@ -22,6 +22,7 @@ import com.ftapps.remft.domain.backup.mirror.RemoteItem
 import com.ftapps.remft.domain.settings.SettingKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -177,6 +178,7 @@ class FileMirror(
         var uploadFailed = 0
         var todo: List<Pair<String, String>>? = null
         var done = 0
+        val tried = HashSet<String>()
         fun result(stoppedBy: String? = null, remaining: Int = 0) = MirrorCatchUp(
             uploaded = uploaded,
             failed = uploadFailed + pass.failed,
@@ -193,19 +195,15 @@ class FileMirror(
             }
             goneLog(pass)
         }
-        progressState.value = MirrorProgress(MirrorPhase.Folders)
-        val layout = io { MirrorLayout.read(sql) }
-        pass.load()
-        try {
-            pass.placeFolders(layout)
-            val needed = neededFrom(layout, pass.placed())
-            pass.placeFiles(needed, rows())
+        suspend fun upload(needed: Map<String, String>) {
             val rows = rows()
-            val pending = needed.filter { (name, _) -> rows[name]?.state != MirrorState.MIRRORED && local(name).isFile }
+            val pending = needed.filter { (name, _) -> name !in tried && rows[name]?.state != MirrorState.MIRRORED && local(name).isFile }
                 .map { (name, want) -> name to (rows[name]?.remotePath?.takeIf { MirrorPaths.isMirrorPath(it) && !MirrorPaths.isReviewPath(it) } ?: want) }
             todo = pending
+            done = 0
             for ((name, path) in pending) {
                 if (stopRequested() || (deadline != null && clock().isAfter(deadline))) throw MirrorStop(null)
+                tried.add(name)
                 val step = MirrorProgress(MirrorPhase.Uploading, done, pending.size, MirrorPaths.leafName(path), 0, local(name).length())
                 progressState.value = step
                 try {
@@ -217,8 +215,17 @@ class FileMirror(
                 }
                 done++
             }
-            progressState.value = MirrorProgress(MirrorPhase.Checking)
             if (uploaded > 0 || uploadFailed > 0) log.info("mirror.catch_up", mapOf("uploaded" to uploaded, "failed" to uploadFailed))
+        }
+        progressState.value = MirrorProgress(MirrorPhase.Folders)
+        val layout = io { MirrorLayout.read(sql) }
+        pass.load()
+        try {
+            pass.placeFolders(layout)
+            val needed = neededFrom(layout, pass.placed())
+            pass.placeFiles(needed, rows())
+            upload(needed)
+            progressState.value = MirrorProgress(MirrorPhase.Checking)
             try {
                 pass.review(layout, needed, rows())
             } catch (e: CancellationException) {
@@ -230,6 +237,7 @@ class FileMirror(
             } catch (e: Exception) {
                 log.warn("mirror.review_failed", e)
             }
+            if (pass.missingOnPhone > 0) upload(neededFrom(layout, pass.placed()))
             placedLog()
             synced()
             return result()
@@ -238,7 +246,7 @@ class FileMirror(
             val left = todo?.let { it.size - done } ?: pendingUploads()
             return result(stop.code, left)
         } finally {
-            pass.flush()
+            withContext(NonCancellable) { pass.flush() }
         }
     }
 
@@ -383,7 +391,7 @@ class FileMirror(
             pass.review(layout, neededFrom(layout, pass.placed()), rows())
         } catch (_: MirrorStop) {
         } finally {
-            pass.flush()
+            withContext(NonCancellable) { pass.flush() }
         }
         goneLog(pass)
         pass.reviewed

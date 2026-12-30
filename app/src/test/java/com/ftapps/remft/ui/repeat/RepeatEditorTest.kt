@@ -3,13 +3,16 @@ package com.ftapps.remft.ui.repeat
 import android.os.Looper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -521,5 +524,149 @@ class RepeatEditorTest {
         compose.onNodeWithTag("repeat-save").assertIsNotEnabled()
         compose.onNodeWithTag("repeat-end-never").performScrollTo().performClick()
         compose.onNodeWithTag("repeat-save").assertIsEnabled()
+    }
+
+    private fun restorable(content: @Composable () -> Unit): StateRestorationTester {
+        val tester = StateRestorationTester(compose)
+        tester.setContent {
+            RemftTheme {
+                CompositionLocalProvider(LocalTasksEnvironment provides tasks.environment) { content() }
+            }
+        }
+        return tester
+    }
+
+    private fun restorableEditor(onSave: (RepeatChoice) -> Unit): StateRestorationTester {
+        val timing = RepeatTiming(anchor, LocalTime.of(10, 0), 0, isUrgent = true)
+        val now = LocalDateTime.of(2026, 11, 20, 10, 0)
+        return restorable { RepeatEditorContent(timing, null, DateFormatId.System, now, onCancel = {}, onSave = onSave) }
+    }
+
+    @Test
+    fun theEditedRepeatSurvivesRecreation() {
+        var saved: RepeatChoice? = null
+        val tester = restorableEditor { saved = it }
+        pickWinter()
+        compose.onNodeWithTag("repeat-interval").performScrollTo().performTextReplacement("3")
+        tap("repeat-ring-before")
+        tap("repeat-end-count")
+
+        tester.emulateSavedInstanceStateRestore()
+
+        compose.onNodeWithTag("repeat-interval").performScrollTo().assertTextContains("3")
+        compose.onNodeWithTag("repeat-save").performClick()
+        val winter = RepeatSeason(MonthDay.of(12, 15), MonthDay.of(1, 10))
+        assertEquals(RepeatChoice(RepeatRule(RepeatFreq.Daily, interval = 3, end = RepeatEnd.Count(10), season = winter), LocalTime.of(10, 0), 60), saved)
+    }
+
+    @Test
+    fun anOpenSeasonPickerSurvivesRecreation() {
+        var saved: RepeatChoice? = null
+        val tester = restorableEditor { saved = it }
+        tap("repeat-preset-daily")
+        tap("repeat-season-on")
+        tap("repeat-season-from")
+        waitFor { compose.onAllNodesWithTagCount("repeat-season-from-dialog") == 1 }
+        tap("repeat-season-from-month-12")
+        tap("repeat-season-from-day-15")
+
+        tester.emulateSavedInstanceStateRestore()
+
+        waitFor { compose.onAllNodesWithTagCount("repeat-season-from-dialog") == 1 }
+        compose.onNodeWithTag("repeat-season-from-ok").performClick()
+        waitFor { compose.onAllNodesWithTagCount("repeat-season-from-dialog") == 0 }
+        compose.onNodeWithTag("repeat-save").performClick()
+        assertEquals(MonthDay.of(12, 15), saved?.rule?.season?.from)
+    }
+
+    @Test
+    fun theRepeatScreenOfASeriesReopensWithItsEditsAfterRecreation() {
+        val (_, seriesId) = startSeries()
+        val target = occurrenceIds(seriesId)[1]
+        val tester = restorable { TaskDetailScreen(taskId = target, onBack = {}) }
+        waitFor { compose.onAllNodesWithTagCount("repeat-change") == 1 }
+        tap("repeat-change")
+        waitFor { compose.onAllNodesWithTagCount("repeat-weekday-MO") == 1 }
+        tap("repeat-weekday-MO")
+
+        tester.emulateSavedInstanceStateRestore()
+
+        waitFor { compose.onAllNodesWithTagCount("repeat-weekday-MO") == 1 }
+        compose.onNodeWithTag("repeat-weekday-MO").assertIsSelected()
+        compose.onNodeWithTag("repeat-weekday-SA").assertIsSelected()
+        assertEquals(1, compose.onAllNodesWithTagCount("repeat-off"))
+        compose.onNodeWithTag("repeat-save").performClick()
+        waitFor { tasks.query("SELECT rule_json FROM task_series").single()["rule_json"]!!.contains("MO") }
+    }
+
+    @Test
+    fun theQuestionAboutAnEditSurvivesRecreationAndStillApplies() {
+        val (_, seriesId) = startSeries()
+        val target = occurrenceIds(seriesId)[2]
+        val tester = restorable { TaskDetailScreen(taskId = target, onBack = {}) }
+        waitFor { compose.onAllNodesWithTagCount("priority-dropdown") == 1 }
+        compose.onNodeWithTag("priority-dropdown").performClick()
+        compose.onNodeWithTag("priority-dropdown-low").performClick()
+        waitFor { compose.onAllNodesWithTagCount("series-scope-dialog") == 1 }
+        compose.onNodeWithTag("scope-all").performClick()
+
+        tester.emulateSavedInstanceStateRestore()
+
+        waitFor { compose.onAllNodesWithTagCount("series-scope-dialog") == 1 }
+        compose.onNodeWithTag("scope-all").assertIsSelected()
+        compose.onNodeWithTag("scope-apply").performClick()
+        waitFor { tasks.query("SELECT id FROM tasks WHERE priority = 'low'").size == occurrenceIds(seriesId).size }
+        assertEquals(0, compose.onAllNodesWithTagCount("series-scope-dialog"))
+    }
+
+    @Test
+    fun aRenameQuestionAnsweredAfterRecreationStillRenamesTheComingOnes() {
+        val (_, seriesId) = startSeries()
+        val ids = occurrenceIds(seriesId)
+        val tester = restorable { TaskDetailScreen(taskId = ids[1], onBack = {}) }
+        waitFor { compose.onAllNodesWithTagCount("task-title") == 1 }
+        compose.onNodeWithTag("task-title").performClick()
+        compose.onNodeWithTag("task-title").performTextReplacement("Water the ferns")
+        compose.onNodeWithTag("task-add-description").performScrollTo().performClick()
+        waitFor { compose.onAllNodesWithTagCount("series-scope-dialog") == 1 }
+
+        tester.emulateSavedInstanceStateRestore()
+
+        waitFor { compose.onAllNodesWithTagCount("series-scope-dialog") == 1 }
+        compose.onNodeWithTag("scope-future").assertIsSelected()
+        compose.onNodeWithTag("scope-apply").performClick()
+        waitFor { tasks.query("SELECT id FROM tasks WHERE title = 'Water the ferns'").size == ids.size - 1 }
+    }
+
+    @Test
+    fun theDeleteQuestionSurvivesRecreationAndStillLeavesThePage() {
+        val (_, seriesId) = startSeries()
+        val ids = occurrenceIds(seriesId)
+        val backs = mutableListOf<Int>()
+        var visit = 0
+        val tester = restorable {
+            val current = remember { ++visit }
+            TaskDetailScreen(taskId = ids[3], onBack = { backs += current })
+        }
+        waitFor { compose.onAllNodesWithTagCount("task-delete") == 1 }
+        compose.onNodeWithTag("task-delete").performClick()
+        waitFor { compose.onAllNodesWithTagCount("occurrence-delete-scope") == 1 }
+
+        tester.emulateSavedInstanceStateRestore()
+
+        waitFor { compose.onAllNodesWithTagCount("occurrence-delete-scope") == 1 }
+        compose.onNodeWithTag("delete-scope-future").performClick()
+        waitFor { backs.isNotEmpty() && tasks.query("SELECT id FROM task_series").isEmpty() }
+        assertEquals(listOf(visit), backs)
+        assertEquals(2, visit)
+        assertEquals(3, tasks.query("SELECT id FROM tasks").size)
+    }
+
+    @Test
+    @Config(qualifiers = "w804dp-h360dp-land")
+    fun everyScopeChoiceCanBeReachedOnAShortScreen() {
+        show { SeriesScopeDialog(isDateEdit = false, onDismiss = {}, onApply = {}) }
+        waitFor { compose.onAllNodesWithTagCount("series-scope-dialog") == 1 }
+        compose.onNodeWithTag("scope-all").performScrollTo().assertIsDisplayed()
     }
 }

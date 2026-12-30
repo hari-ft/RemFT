@@ -1,6 +1,8 @@
 package com.ftapps.remft.data.tasks
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.ftapps.remft.data.mirror.MirrorLayout
+import com.ftapps.remft.data.mirror.SupportMirrorSql
 import com.ftapps.remft.domain.Ulid
 import com.ftapps.remft.domain.time.UtcText
 import com.ftapps.remft.domain.backup.bin.BinPayload
@@ -201,6 +203,76 @@ class TasksRepositoryTest {
         assertTrue(note["plain_text"]!!.contains("See this"))
         assertTrue(t.query("SELECT id FROM tasks").isEmpty())
         assertEquals(id, t.query("SELECT entity_id FROM trash_items").single()["entity_id"])
+    }
+
+    private val photoId = "01JF".padEnd(26, 'A')
+    private val quoteId = "01JF".padEnd(26, 'B')
+
+    private fun attach(t: TestTasks, taskId: String, fileId: String, name: String, mime: String): File {
+        t.attachments.mkdirs()
+        t.holder.db.openHelper.writableDatabase.execSQL(
+            "INSERT INTO file_rows (id, workspace_id, target_type, target_id, name, mime, size_bytes, local_path) VALUES " +
+                "('$fileId', 'W1', 'task', '$taskId', '$name', '$mime', 1, '$fileId.bin')",
+        )
+        return File(t.attachments, "$fileId.bin").apply { writeText("x") }
+    }
+
+    private suspend fun captureWithEverything(t: TestTasks): Pair<String, List<File>> {
+        val id = t.repository.create(TaskDraft(title = "Garden plan", description = "Measure the beds", status = "inbox"))
+        t.repository.addChecklistItem(id, "Buy seeds")
+        t.repository.addChecklistItem(id, "Rent a tiller")
+        t.repository.setChecklistItemDone(t.repository.detail(id)!!.checklist.first().id, true)
+        val quote = attach(t, id, quoteId, "quote.pdf", "application/pdf")
+        val photo = attach(t, id, photoId, "beds.jpg", "image/jpeg")
+        return id to listOf(photo, quote)
+    }
+
+    private fun expectEverythingOnTheNote(t: TestTasks, noteId: String, bytes: List<File>) {
+        val rows = t.query("SELECT * FROM file_rows ORDER BY id")
+        assertEquals(listOf(photoId, quoteId), rows.map { it["id"] })
+        assertTrue(rows.all { it["target_type"] == "note" && it["target_id"] == noteId })
+        assertTrue(bytes.all { it.exists() })
+        val note = t.query("SELECT * FROM notes").single()
+        assertEquals(noteId, note["id"])
+        assertEquals(
+            "Measure the beds\n\n- [x] Buy seeds\n- [ ] Rent a tiller\n\n" +
+                "![beds.jpg](remft://file/$photoId)\n[quote.pdf](remft://file/$quoteId)",
+            note["content_markdown"],
+        )
+        assertTrue(note["plain_text"]!!.contains("Rent a tiller"))
+        assertTrue(t.query("SELECT id FROM tasks").isEmpty())
+        assertTrue(t.query("SELECT id FROM checklist_items").isEmpty())
+    }
+
+    @Test
+    fun convertToNoteWithTheBinOffKeepsTheAttachmentsAndTheChecklist() = runBlocking {
+        val t = open()
+        t.settings.set("remft_bin_enabled", "false")
+        val (id, bytes) = captureWithEverything(t)
+        val noteId = t.repository.convertToNote(id)!!
+        expectEverythingOnTheNote(t, noteId, bytes)
+        assertTrue(t.query("SELECT id FROM trash_items").isEmpty())
+    }
+
+    @Test
+    fun convertToNoteWithTheBinOnLeavesTheAttachmentsOutOfTheBin() = runBlocking {
+        val t = open()
+        val (id, bytes) = captureWithEverything(t)
+        val noteId = t.repository.convertToNote(id)!!
+        expectEverythingOnTheNote(t, noteId, bytes)
+        val trash = t.query("SELECT entity_id, local_paths FROM trash_items").single()
+        assertEquals(id, trash["entity_id"])
+        assertEquals("[]", trash["local_paths"])
+    }
+
+    @Test
+    fun convertToNoteMovesTheOneDriveCopiesToTheNotesFolder() = runBlocking {
+        val t = open()
+        val (id, bytes) = captureWithEverything(t)
+        val layout = { MirrorLayout.read(SupportMirrorSql { t.holder.db.openHelper.readableDatabase }) }
+        assertEquals(setOf("Files/Tasks/Garden plan"), bytes.map { layout().files.getValue(it.name).parentPath }.toSet())
+        t.repository.convertToNote(id)
+        assertEquals(setOf("Files/Notes/Garden plan"), bytes.map { layout().files.getValue(it.name).parentPath }.toSet())
     }
 
     @Test

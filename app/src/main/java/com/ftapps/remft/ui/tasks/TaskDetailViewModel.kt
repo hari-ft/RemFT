@@ -34,6 +34,7 @@ class TaskDetailViewModel(private val env: TasksEnvironment, val taskId: String)
     private val writes = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var titleJob: Job? = null
     private var pendingTitle: String? = null
+    private var titleScopeAsked = false
     private var descriptionJob: Job? = null
     private var pendingDescription: String? = null
 
@@ -57,7 +58,7 @@ class TaskDetailViewModel(private val env: TasksEnvironment, val taskId: String)
         writes.launch { runCatching { repository.update(taskId, patch, scope) }.onFailure(::writeFailed) }
     }
 
-    private fun saveTitleQuietly(task: Task?, patch: TaskPatch) {
+    private fun saveTitleQuietly(task: Task?, patch: TaskPatch, scope: EditScope) {
         if (task == null || !task.isRecurring) {
             apply(patch)
             return
@@ -65,7 +66,7 @@ class TaskDetailViewModel(private val env: TasksEnvironment, val taskId: String)
         writes.launch {
             runCatching {
                 val afterCompletion = env.series?.isAfterCompletion(task.seriesId) ?: true
-                repository.update(taskId, patch, if (afterCompletion) null else EditScope.Future)
+                repository.update(taskId, patch, if (afterCompletion) null else scope)
             }.onFailure(::writeFailed)
         }
     }
@@ -86,20 +87,31 @@ class TaskDetailViewModel(private val env: TasksEnvironment, val taskId: String)
         val title = text.trim()
         val task = current()
         if (title.isEmpty() || title == task?.title) {
-            pendingTitle = null
+            dropPendingTitle()
             return
         }
         val patch = TaskPatch(title = title)
         val asker = scopeAsker
         if (interactive && asker != null && task != null && task.isRecurring) {
             asker(task, false) { scope ->
-                if (pendingTitle == text) pendingTitle = null
+                if (pendingTitle == text) dropPendingTitle()
                 apply(patch, scope)
             }
+            markScopeAskedOnceShown(text)
             return
         }
+        val scope = if (titleScopeAsked) EditScope.This else EditScope.Future
+        dropPendingTitle()
+        saveTitleQuietly(task, patch, scope)
+    }
+
+    private fun dropPendingTitle() {
         pendingTitle = null
-        saveTitleQuietly(task, patch)
+        titleScopeAsked = false
+    }
+
+    private fun markScopeAskedOnceShown(text: String) {
+        viewModelScope.launch(Dispatchers.Main) { if (pendingTitle == text) titleScopeAsked = true }
     }
 
     fun onDescriptionChanged(text: String) {

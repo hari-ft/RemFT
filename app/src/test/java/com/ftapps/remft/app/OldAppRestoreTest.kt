@@ -108,6 +108,7 @@ class OldAppRestoreTest {
         locks = WorkLocks(paths.locksDir, 4242L, log = BackupLog.None),
         mirror = Provider { throw IllegalStateException("no mirror") },
         restoredFiles = Provider { throw IllegalStateException("no OneDrive") },
+        turn = Provider { throw IllegalStateException("no OneDrive") },
     )
 
     @After

@@ -8,9 +8,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -53,6 +55,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -124,14 +127,19 @@ fun RepeatEditorSheet(
     onTurnOff: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val form = rememberRepeatForm(timing, initial, now)
     RemftBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         modifier = Modifier.testTag("repeat-sheet"),
     ) {
-        RepeatEditorContent(timing, initial, format, now, onDismiss, onSave, previewFrom, onTurnOff)
+        RepeatEditorContent(timing, initial, format, now, onDismiss, onSave, previewFrom, onTurnOff, form)
     }
 }
+
+@Composable
+private fun rememberRepeatForm(timing: RepeatTiming, initial: RepeatRule?, now: LocalDateTime): RepeatForm =
+    rememberSaveable(timing, initial, saver = RepeatForm.Saver) { RepeatForm.open(timing, initial, now) }
 
 @Composable
 fun RepeatEditorContent(
@@ -143,13 +151,12 @@ fun RepeatEditorContent(
     onSave: (RepeatChoice) -> Unit,
     previewFrom: LocalDate? = null,
     onTurnOff: (() -> Unit)? = null,
+    form: RepeatForm = rememberRepeatForm(timing, initial, now),
 ) {
     val today = now.toLocalDate()
-    var time by remember(timing, initial) { mutableStateOf(timing.time) }
-    var remindBefore by remember(timing, initial) { mutableStateOf(timing.remindMinutesBefore) }
-    var editor by remember(timing, initial) {
-        mutableStateOf(RepeatEditor.open(timing.startAt(timing.time, now).toLocalDate(), initial))
-    }
+    var time by form::time
+    var remindBefore by form::remindBefore
+    var editor by form::editor
     val sentence = rememberRepeatSentence()
     val numberErrors = remember(timing, initial) { NumberFieldErrors() }
     val valid = remember(editor, previewFrom) { editor.isValid(previewFrom) } && !numberErrors.any
@@ -272,7 +279,7 @@ private val EndOptions = listOf(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun <T> Segments(options: List<Segment<T>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
-    SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth()) {
+    SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
         options.forEachIndexed { index, option ->
             SegmentedButton(
                 selected = selected == option.value,
@@ -280,7 +287,7 @@ private fun <T> Segments(options: List<Segment<T>>, selected: T, onSelect: (T) -
                 shape = SegmentedButtonDefaults.itemShape(index, options.size),
                 icon = {},
                 colors = repeatSegmentColors(),
-                modifier = Modifier.heightIn(min = Sizes.touchTarget).testTag(option.tag),
+                modifier = Modifier.fillMaxHeight().heightIn(min = Sizes.touchTarget).testTag(option.tag),
             ) {
                 Text(stringResource(option.label), style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
             }
@@ -503,7 +510,7 @@ private fun SeasonDay(
     onPicked: (MonthDay) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var picking by remember { mutableStateOf(false) }
+    var picking by rememberSaveable { mutableStateOf(false) }
     Surface(
         onClick = { picking = true },
         shape = MarkedShapes.small,
@@ -559,7 +566,7 @@ private fun TimeFields(
     onTime: (LocalTime) -> Unit,
     onRemindBefore: (Int?) -> Unit,
 ) {
-    var picking by remember { mutableStateOf(false) }
+    var picking by rememberSaveable { mutableStateOf(false) }
     val label = stringResource(R.string.repeat_time_label)
     Section(label) {
         PickButton(timeText(time, format), Icons.Outlined.Schedule, label, "repeat-time") { picking = true }
@@ -646,8 +653,8 @@ private fun NumberRow(
 
 @Composable
 private fun NumberField(value: Int, label: String, tag: String, range: IntRange, onValue: (Int) -> Unit) {
-    var text by remember(tag) { mutableStateOf(value.toString()) }
-    var seen by remember(tag) { mutableIntStateOf(value) }
+    var text by rememberSaveable(tag) { mutableStateOf(value.toString()) }
+    var seen by rememberSaveable(tag) { mutableIntStateOf(value) }
     if (seen != value) {
         seen = value
         if (text.toIntOrNull() != value) text = value.toString()
@@ -674,7 +681,7 @@ private fun NumberField(value: Int, label: String, tag: String, range: IntRange,
 
 @Composable
 private fun EndFields(editor: RepeatEditor, format: DateFormatId, today: LocalDate, onChange: (RepeatEditor) -> Unit) {
-    var picking by remember { mutableStateOf(false) }
+    var picking by rememberSaveable { mutableStateOf(false) }
     Section(stringResource(R.string.repeat_endLabel)) {
         Segments(
             EndOptions,

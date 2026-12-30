@@ -39,6 +39,8 @@ data class NotePatch(
 
 data class StoredNote(val note: NoteEntity?, val generation: Int)
 
+class NoteTooBig : IllegalArgumentException("The note does not fit in one database row")
+
 class NotesRepository(
     private val holder: DatabaseHolder,
     private val workspaceId: suspend () -> String,
@@ -58,13 +60,22 @@ class NotesRepository(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observeList(): Flow<List<NoteEntity>> =
-        holder.watch { db -> flow { emit(workspaceId()) }.flatMapLatest { db.notesDao().observeAll(it) } }.flowOn(Dispatchers.IO)
+        holder.watch { db -> flow { emit(workspaceId()) }.flatMapLatest { db.notesDao().observeAllWithoutMarkdown(it) } }.flowOn(Dispatchers.IO)
 
     fun observe(id: String): Flow<StoredNote> = holder.watch { db ->
-        db.notesDao().observe(id).mapNotNull { note -> holder.generationOf(db)?.let { StoredNote(note, it) } }
+        db.notesDao().observeRow(id).mapNotNull { row ->
+            val note = db.wholeNote(row)
+            holder.generationOf(db)?.let { StoredNote(note, it) }
+        }
     }.flowOn(Dispatchers.IO)
 
-    suspend fun get(id: String): NoteEntity? = withContext(Dispatchers.IO) { dao.get(id) }
+    private suspend fun RemftDatabase.wholeNote(row: NoteRowRead?): NoteEntity? =
+        if (row == null || !row.isLong) row?.note else withTransaction { notesDao().get(row.note.id) }
+
+    suspend fun get(id: String): NoteEntity? = withContext(Dispatchers.IO) {
+        val db = holder.db
+        db.wholeNote(db.notesDao().row(id))
+    }
 
     private fun stamp(): String = UtcText.format(now())
 
@@ -78,6 +89,7 @@ class NotesRepository(
     ): String = withContext(Dispatchers.IO) {
         val id = Ulid.next(now().toEpochMilli())
         val saved = titleFor(title)
+        if (!NoteText.fits(saved, markdown.orEmpty())) throw NoteTooBig()
         val plain = NoteText.plainTextFromMarkdown(markdown)
         val at = stamp()
         val note = NoteEntity(
@@ -112,6 +124,7 @@ class NotesRepository(
                 val plain = NoteText.plainTextFromMarkdown(patch.markdown)
                 next = next.copy(contentMarkdown = patch.markdown, plainText = plain, bodyFold = Fold.searchText(plain))
             }
+            if (!NoteText.fits(next.title, next.contentMarkdown.orEmpty(), current.title, current.contentMarkdown.orEmpty())) throw NoteTooBig()
             if (patch.isPinned != null) next = next.copy(isPinned = patch.isPinned)
             if (patch.isArchived != null) next = next.copy(isArchived = patch.isArchived)
             dao.update(next)

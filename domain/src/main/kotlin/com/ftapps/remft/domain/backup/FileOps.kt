@@ -1,16 +1,18 @@
 package com.ftapps.remft.domain.backup
 
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.zip.CRC32
 
 object FileOps {
     private const val BUFFER = 64 * 1024
+    private const val PART_SUFFIX = ".part"
+    private const val PARKED_SUFFIX = ".replaced"
+    private val renameReplaces = File.separatorChar == '/'
 
     fun sha256Hex(file: File): String = file.inputStream().use { sha256Hex(it) }
 
@@ -54,27 +56,59 @@ object FileOps {
     }
 
     fun rename(from: File, to: File) {
-        Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        if (from.renameTo(to)) return
+        val replaced = !renameReplaces && from.isFile && to.isFile && replaceKeepingEither(from, to)
+        if (!replaced) throw IOException("Cannot rename ${from.path} to ${to.path}")
+    }
+
+    private fun replaceKeepingEither(from: File, to: File): Boolean {
+        val parked = File(to.path + PARKED_SUFFIX)
+        deleteFileIfExists(parked)
+        if (!to.renameTo(parked)) return false
+        if (!from.renameTo(to)) {
+            parked.renameTo(to)
+            return false
+        }
+        parked.delete()
+        return true
     }
 
     fun move(from: File, to: File) {
+        if (!from.exists()) throw FileNotFoundException(from.path)
         try {
             rename(from, to)
             return
         } catch (_: IOException) {
         }
         if (from.isFile) {
-            Files.copy(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            copyWhole(from, to)
             deleteFile(from)
             return
         }
         from.walkTopDown().filter { it.isFile }.forEach { entity ->
             val target = File(to, entity.relativeTo(from).path)
-            target.parentFile?.mkdirs()
-            Files.copy(entity.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            target.parentFile?.let { ensureDir(it) }
+            copyWhole(entity, target)
         }
-        to.mkdirs()
+        ensureDir(to)
         deleteTree(from)
+    }
+
+    private fun copyWhole(from: File, to: File) {
+        val part = File(to.path + PART_SUFFIX)
+        try {
+            from.inputStream().use { input ->
+                FileOutputStream(part).use { out ->
+                    input.copyTo(out, BUFFER)
+                    out.flush()
+                    out.fd.sync()
+                }
+            }
+            rename(part, to)
+        } catch (e: IOException) {
+            part.delete()
+            throw e
+        }
     }
 
     fun fileExists(file: File): Boolean = file.isFile
@@ -90,7 +124,7 @@ object FileOps {
     }
 
     fun deleteFile(file: File) {
-        Files.deleteIfExists(file.toPath())
+        if (!file.delete() && file.exists()) throw IOException("Cannot delete ${file.path}")
     }
 
     fun deleteTree(entity: File) {
@@ -107,6 +141,6 @@ object FileOps {
     }
 
     fun ensureDir(dir: File) {
-        if (!dir.isDirectory) Files.createDirectories(dir.toPath())
+        if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) throw IOException("Cannot create ${dir.path}")
     }
 }

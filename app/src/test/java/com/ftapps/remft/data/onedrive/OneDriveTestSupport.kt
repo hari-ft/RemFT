@@ -1,17 +1,55 @@
 package com.ftapps.remft.data.onedrive
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.ftapps.remft.data.mirror.BackupMirror
+import com.ftapps.remft.data.mirror.MirrorCatchUp
 import com.ftapps.remft.data.prefs.SettingsStore
 import com.ftapps.remft.domain.backup.BackupLog
+import com.ftapps.remft.domain.backup.MirrorRef
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import java.io.File
 import java.nio.file.Files
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
+
+class HeldMirror : BackupMirror {
+    val started = AtomicInteger()
+    val finished = AtomicInteger()
+    val cancelled = AtomicInteger()
+    private val starts = Channel<Unit>(Channel.UNLIMITED)
+    private val gate = MutableStateFlow(false)
+
+    fun letGo() {
+        gate.value = true
+    }
+
+    suspend fun awaitStart() = withTimeout(10_000) { starts.receive() }
+
+    override suspend fun catchUp(deadline: Instant?, force: Boolean): MirrorCatchUp {
+        started.incrementAndGet()
+        starts.trySend(Unit)
+        try {
+            gate.first { it }
+        } catch (e: CancellationException) {
+            cancelled.incrementAndGet()
+            throw e
+        }
+        finished.incrementAndGet()
+        return MirrorCatchUp()
+    }
+
+    override suspend fun planForBackup(backupAt: Instant): Map<String, MirrorRef> = emptyMap()
+}
 
 class FakeCipher : TokenCipher {
     var broken = false
