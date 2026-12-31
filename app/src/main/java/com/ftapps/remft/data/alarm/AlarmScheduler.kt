@@ -11,6 +11,7 @@ import com.ftapps.remft.domain.alarm.HeldRing
 import com.ftapps.remft.domain.alarm.PlannedNotification
 import com.ftapps.remft.domain.alarm.RebookPolicy
 import com.ftapps.remft.domain.alarm.SoundChoice
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,11 +59,9 @@ class AlarmScheduler(
     private val mutex = Mutex()
     private val requests = Channel<Unit>(Channel.CONFLATED)
     private val rebookRequested = AtomicBoolean(false)
-    private val heldState = MutableStateFlow<Map<HeldRing, Instant>>(emptyMap())
     private val passCount = MutableStateFlow(0L)
     private val degradedSounds = HashSet<String>()
 
-    val held: StateFlow<Map<HeldRing, Instant>> = heldState.asStateFlow()
     val passes: StateFlow<Long> = passCount.asStateFlow()
 
     fun request(rebook: Boolean = false) {
@@ -89,6 +88,11 @@ class AlarmScheduler(
         }
     }
 
+    fun heldRings(now: Instant = clock.instant()): Map<HeldRing, Instant> {
+        val payloads = pending.ringPayloads()
+        return AlarmPlanner.heldRingsFromPayloads(payloads, now) + AlarmPlanner.firedRingsFromPayloads(payloads, now)
+    }
+
     suspend fun resolveSounds(config: AlarmSettings): ResolvedSounds =
         ResolvedSounds(resolve(config.alarmSound), resolve(config.reminderSound))
 
@@ -105,7 +109,7 @@ class AlarmScheduler(
             profile = config.profile,
             alarmSoundName = resolved.alarm,
             reminderSoundName = resolved.reminder,
-            held = held.value,
+            held = heldRings(),
         )
     }
 
@@ -149,7 +153,7 @@ class AlarmScheduler(
         val dropped = booked.values.filter { it.fireAt.isBefore(droppedCutoff) }
         if (dropped.isNotEmpty()) {
             catchUp(dropped, feed, config, now)
-            pending.update { map -> dropped.forEach { map.remove(it.id) } }
+            pending.markFired(dropped)
             for (entry in dropped) {
                 log.record(
                     AlarmLogEvent.DROPPED,
@@ -166,8 +170,8 @@ class AlarmScheduler(
         }
         val live = booked - dropped.map { it.id }.toSet()
         val inFlight = live.values.filter { !it.fireAt.isAfter(now) }.map { it.id }.toSet()
-        val held = AlarmPlanner.heldRingsFromPayloads(live.values.map { it.payload }, now)
-        heldState.value = held
+        pending.retainFired { stillFired(it, feed, now) }
+        val held = heldRings(now)
 
         val desired = planner.planNotifications(
             alarms = feed,
@@ -247,6 +251,7 @@ class AlarmScheduler(
             .onFailure { appLog.warn("alarms.prune_channels_failed", emptyMap(), it) }
         policy.endPass(rebookNow, failed)
         syncMirror(config, now)
+        clearStaleRings(who.workspaceId)
         if (cancelled + scheduled + rebooked + failed + dropped.size > 0 || rebookNow) {
             appLog.info(
                 "alarms.applied",
@@ -264,6 +269,38 @@ class AlarmScheduler(
             )
         }
         return PassOutcome.Done(desired.size, scheduled, rebooked, cancelled, failed, dropped.size, rebookNow)
+    }
+
+    private fun stillFired(ring: BookedAlarm, feed: List<AlarmInput>, now: Instant): Boolean {
+        if (ring.fireAt.isAfter(now) || ring.fireAt.isBefore(now.minus(MISSED_LOOKBACK))) return false
+        val payload = AlarmPlanner.parsePayload(ring.payload) ?: return false
+        return AlarmPlanner.isCurrentRing(ring.id, payload, feed)
+    }
+
+    private suspend fun clearStaleRings(workspaceId: String) {
+        try {
+            val shown = gateway.shownRings()
+            if (shown.isEmpty()) return
+            val feed = store.feed(workspaceId)
+            for ((id, raw) in shown) {
+                val payload = AlarmPlanner.parsePayload(raw) ?: continue
+                if (AlarmPlanner.isCurrentRing(id, payload, feed)) continue
+                gateway.cancelShown(id)
+                log.record(
+                    AlarmLogEvent.CANCELLED,
+                    AlarmLogLane.NOTIFICATION,
+                    kind = payload.kind,
+                    slotIndex = payload.chainIndex,
+                    taskId = payload.taskId,
+                    reminderId = payload.reminderId,
+                    detail = "shown id=$id (no longer current)",
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            appLog.warn("alarms.clear_stale_failed", emptyMap(), e)
+        }
     }
 
     private suspend fun catchUp(dropped: List<BookedAlarm>, feed: List<AlarmInput>, config: AlarmSettings, now: Instant) {

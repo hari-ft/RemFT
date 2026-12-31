@@ -302,6 +302,92 @@ class RestoreJournalTest {
     }
 
     @Test
+    fun aFileMissingOrShortBeforeTheSwapLeavesTheOldDataInPlace() {
+        val spoils = listOf<(File) -> Unit>({ it.delete() }, { it.writeBytes(byteArrayOf(7)) })
+        for (spoil in spoils) {
+            setUpFresh()
+            val backup = validated()
+            spoil(File(backup.filesDir, "att/new.bin"))
+            var swapping = false
+            try {
+                BackupRestore.restore(backup, dbFile, filesDir, onStep = { if (it == "swapping-db") swapping = true })
+                fail("expected failure")
+            } catch (_: IOException) {
+            }
+            assertFalse(swapping)
+            expectOldData()
+            assertEquals("old wal", File(dbFile.path + "-wal").readText())
+            assertTrue(leftovers().isEmpty())
+            assertFalse(backup.staging.exists())
+        }
+    }
+
+    private class SettingsKept : RestoreSettle {
+        val applied = mutableListOf<Map<String, String>>()
+
+        override fun settle(dbFile: File, listed: List<BackupFileEntry>) = Unit
+
+        override fun applySettings(settings: Map<String, String>) {
+            applied.add(settings)
+        }
+    }
+
+    private fun settingsZip(): File = BackupTestSupport.buildZip(
+        File(tmp, "src"),
+        "New task|New note",
+        File(tmp, "src/files"),
+        out = File(tmp, "src/settings-${n++}.zip"),
+        settings = mapOf("remft_date_format" to "iso"),
+    ).zip
+
+    @Test
+    fun theSettingsOfAKilledRestoreAreAppliedAtTheNextStartAndNotLater() {
+        val expected = validated(settingsZip()).settings
+        assertTrue(expected.orEmpty().isNotEmpty())
+        for (step in listOf("done", "settled", "cleaning")) {
+            setUpFresh()
+            val settle = SettingsKept()
+            killAt(step, zip = settingsZip(), settle = settle)
+            val before = settle.applied.size
+            assertEquals(step, if (step == "done") 0 else 1, before)
+            assertEquals(step, RestoreRecovery.Finished, startUp(settle))
+            assertEquals(step, if (step == "cleaning") 1 else before + 1, settle.applied.size)
+            assertEquals(step, setOf(expected), settle.applied.toSet())
+            val applied = settle.applied.size
+            assertEquals(step, RestoreRecovery.Nothing, startUp(settle))
+            assertEquals(step, applied, settle.applied.size)
+        }
+    }
+
+    @Test
+    fun aRestoreThatIsRolledBackNeverAppliesItsSettings() {
+        val settle = SettingsKept()
+        killAt("files-in", zip = settingsZip(), settle = settle)
+        assertEquals(RestoreRecovery.RolledBack, startUp(settle))
+        expectOldData()
+        assertTrue(settle.applied.isEmpty())
+    }
+
+    @Test
+    fun aFinishedRestoreInterruptedBeforeItsSettingsGetsThemBeforeTheNextRestore() {
+        val settle = SettingsKept()
+        val expected = validated(settingsZip()).settings
+        killAt("done", zip = settingsZip(), settle = settle)
+        BackupRestore.restore(validated(), dbFile, filesDir, settle = settle)
+        assertEquals(listOf(expected), settle.applied)
+        expectNewData()
+    }
+
+    @Test
+    fun theJournalKeepsTheSettingsUntilTheyAreApplied() {
+        val journal = RestoreJournal(RestorePhase.Done, hadDb = true, hadFiles = true, settings = mapOf("remft_date_format" to "iso"))
+        assertEquals("{\"phase\":\"done\",\"hadDb\":true,\"hadFiles\":true,\"settings\":{\"remft_date_format\":\"iso\"}}", journal.encode())
+        val settled = journal.settledNow().encode()
+        assertEquals("{\"phase\":\"done\",\"hadDb\":true,\"hadFiles\":true,\"settled\":true}", settled)
+        assertEquals(null, RestoreJournal.parse(settled).settings)
+    }
+
+    @Test
     fun aRestoreKilledMidSwapGetsTheLiveFilesBackFirst() {
         val parked = File(filesDir.path + ".bak")
         FileOps.rename(filesDir, parked)

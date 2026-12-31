@@ -1,5 +1,6 @@
 package com.ftapps.remft.ui.files
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
@@ -17,6 +20,8 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.SaveAlt
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -25,6 +30,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -32,6 +38,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -48,7 +56,7 @@ import com.ftapps.remft.data.alarm.AppLogs
 import com.ftapps.remft.data.db.entity.FileRowEntity
 import com.ftapps.remft.data.db.entity.FolderEntity
 import com.ftapps.remft.data.files.FolderRuleException
-import com.ftapps.remft.data.files.SubtreeCounts
+import com.ftapps.remft.data.files.FolderContents
 import com.ftapps.remft.domain.text.fill
 import com.ftapps.remft.ui.components.PreviewSurface
 import com.ftapps.remft.ui.components.RemftBottomSheet
@@ -64,14 +72,15 @@ data class ExtraAction(val icon: ImageVector, val label: String, val tag: String
 
 sealed interface FileDialog {
     data class Actions(val row: FileRowEntity, val extras: List<ExtraAction> = emptyList()) : FileDialog
-    data class Rename(val row: FileRowEntity) : FileDialog
+    data class Rename(val id: String, val name: String) : FileDialog
     data class Delete(val row: FileRowEntity, val onDeleted: () -> Unit = {}) : FileDialog
     data class MoveFile(val row: FileRowEntity) : FileDialog
     data class NewFolder(val parentId: String?) : FileDialog
     data class FolderActions(val folder: FolderEntity) : FileDialog
-    data class RenameFolder(val folder: FolderEntity) : FileDialog
+    data class RenameFolder(val id: String, val name: String) : FileDialog
     data class MoveFolder(val folder: FolderEntity) : FileDialog
-    data class DeleteFolder(val folder: FolderEntity, val counts: SubtreeCounts, val toBin: Boolean, val onDeleted: () -> Unit) : FileDialog
+    data class DeleteFolder(val folder: FolderEntity, val toBin: Boolean, val emptySubfolders: Int = 0, val onDeleted: () -> Unit) : FileDialog
+    data class FolderNotEmpty(val folder: FolderEntity, val contents: FolderContents) : FileDialog
 }
 
 data class ViewerRequest(val ids: List<String>, val index: Int)
@@ -89,10 +98,36 @@ class FileUiState {
             dialog = FileDialog.Actions(row, extras)
         }
     }
+
+    companion object {
+        private const val RENAME = "rename"
+        private const val RENAME_FOLDER = "rename-folder"
+        private const val NEW_FOLDER = "new-folder"
+
+        val Saver = listSaver<FileUiState, String>(
+            save = { state ->
+                when (val open = state.dialog) {
+                    is FileDialog.Rename -> listOf(RENAME, open.id, open.name)
+                    is FileDialog.RenameFolder -> listOf(RENAME_FOLDER, open.id, open.name)
+                    is FileDialog.NewFolder -> listOf(NEW_FOLDER, open.parentId.orEmpty())
+                    else -> emptyList()
+                }
+            },
+            restore = { saved ->
+                FileUiState().apply {
+                    dialog = when (saved.first()) {
+                        RENAME -> FileDialog.Rename(saved[1], saved[2])
+                        RENAME_FOLDER -> FileDialog.RenameFolder(saved[1], saved[2])
+                        else -> FileDialog.NewFolder(saved[1].takeIf { it.isNotEmpty() })
+                    }
+                }
+            },
+        )
+    }
 }
 
 @Composable
-fun rememberFileUiState(): FileUiState = remember { FileUiState() }
+fun rememberFileUiState(): FileUiState = rememberSaveable(saver = FileUiState.Saver) { FileUiState() }
 
 @Composable
 fun folderRuleText(code: String): String = stringResource(
@@ -101,6 +136,7 @@ fun folderRuleText(code: String): String = stringResource(
         "FOLDER_NAME_TAKEN" -> R.string.error_FOLDER_NAME_TAKEN
         "FOLDER_TOO_DEEP" -> R.string.error_FOLDER_TOO_DEEP
         "FOLDER_CYCLE" -> R.string.error_FOLDER_CYCLE
+        "FOLDER_NOT_EMPTY" -> R.string.folderblock_notEmptyError
         else -> R.string.error_unknown
     },
 )
@@ -120,6 +156,7 @@ fun FileDialogsHost(
     val couldNotDelete = stringResource(R.string.file_couldNotDelete)
     val couldNotMove = stringResource(R.string.files_couldNotMove)
     val couldNotDeleteFolder = stringResource(R.string.lowdt_folderCouldNotDelete)
+    val exporter = rememberFileExporter(env, onMessage)
     var ruleError by remember { mutableStateOf<String?>(null) }
     val ruleText = ruleError?.let { folderRuleText(it) }
     LaunchedEffect(ruleText) {
@@ -152,18 +189,26 @@ fun FileDialogsHost(
                     FileOpener.messageOf(outcome)?.let { onMessage(resources.getString(it)) }
                 }
             },
-            onRename = { state.dialog = FileDialog.Rename(dialog.row) },
+            onShare = {
+                close()
+                exporter.share(dialog.row)
+            },
+            onSave = {
+                close()
+                exporter.save(dialog.row)
+            },
+            onRename = { state.dialog = FileDialog.Rename(dialog.row.id, dialog.row.name) },
             onDelete = { state.dialog = FileDialog.Delete(dialog.row) },
         )
         is FileDialog.Rename -> NameDialog(
             title = stringResource(R.string.file_renameTitle),
             label = stringResource(R.string.file_nameLabel),
-            initial = dialog.row.name,
+            initial = dialog.name,
             onDismiss = close,
             onSave = { name ->
                 close()
-                if (name.isNotEmpty() && name != dialog.row.name) {
-                    scope.launch { runCatching { env.attachments.rename(dialog.row.id, name) }.onFailure { AppLogs.warn("files.rename_failed", it); onMessage(couldNotRename) } }
+                if (name.isNotEmpty() && name != dialog.name) {
+                    scope.launch { runCatching { env.attachments.rename(dialog.id, name) }.onFailure { AppLogs.warn("files.rename_failed", it); onMessage(couldNotRename) } }
                 }
             },
         )
@@ -191,41 +236,48 @@ fun FileDialogsHost(
         )
         is FileDialog.FolderActions -> FolderActionsSheet(
             onDismiss = close,
-            onRename = { state.dialog = FileDialog.RenameFolder(dialog.folder) },
+            onRename = { state.dialog = FileDialog.RenameFolder(dialog.folder.id, dialog.folder.name) },
             onMove = { state.dialog = FileDialog.MoveFolder(dialog.folder) },
             onDelete = {
                 close()
                 scope.launch {
-                    val counts = env.files.subtreeCounts(dialog.folder.id)
-                    state.dialog = FileDialog.DeleteFolder(dialog.folder, counts, env.bin.enabled()) {}
+                    try {
+                        val contents = env.files.folderContents(dialog.folder.id)
+                        state.dialog = if (contents.deletable) {
+                            FileDialog.DeleteFolder(dialog.folder, env.bin.enabled(), contents.subfolders) {}
+                        } else {
+                            FileDialog.FolderNotEmpty(dialog.folder, contents)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        AppLogs.warn("files.folder_delete_check_failed", e)
+                        onMessage(couldNotDeleteFolder)
+                    }
                 }
             },
         )
         is FileDialog.RenameFolder -> NameDialog(
             title = stringResource(R.string.files_renameFolder),
             label = stringResource(R.string.files_folderName),
-            initial = dialog.folder.name,
+            initial = dialog.name,
             onDismiss = close,
             onSave = { name ->
                 close()
-                if (name.isNotBlank()) folderWrite { env.files.renameFolder(dialog.folder.id, name) }
+                if (name.isNotBlank()) folderWrite { env.files.renameFolder(dialog.id, name) }
             },
         )
         is FileDialog.MoveFolder -> MoveTargetSheet(folders, exclude = dialog.folder.id, onDismiss = close) { target ->
             close()
             folderWrite { env.files.moveFolder(dialog.folder.id, target) }
         }
+        is FileDialog.FolderNotEmpty -> FolderNotEmptyDialog(dialog.folder, dialog.contents, onDismiss = close)
         is FileDialog.DeleteFolder -> {
-            val empty = dialog.counts.files == 0 && dialog.counts.folders == 1
-            val counts = arrayOf(
-                "folders" to pluralStringResource(R.plurals.lowui_folderCount, dialog.counts.folders, dialog.counts.folders),
-                "files" to pluralStringResource(R.plurals.lowui_fileCount, dialog.counts.files, dialog.counts.files),
-            )
+            val subfolders = dialog.emptySubfolders
             val body = when {
-                dialog.toBin && empty -> stringResource(R.string.bin_toBin)
-                dialog.toBin -> stringResource(R.string.lowui_deleteFolderBodyBin).fill(*counts)
-                empty -> stringResource(R.string.files_deleteFolderEmpty)
-                else -> stringResource(R.string.lowui_deleteFolderBody).fill(*counts)
+                subfolders <= 0 -> stringResource(if (dialog.toBin) R.string.bin_toBin else R.string.files_deleteFolderEmpty)
+                dialog.toBin -> pluralStringResource(R.plurals.uigap_folderWithSubfoldersToBin, subfolders, subfolders)
+                else -> pluralStringResource(R.plurals.uigap_folderWithSubfoldersDeleted, subfolders, subfolders)
             }
             ConfirmDeleteDialog(
                 title = stringResource(R.string.files_deleteFolderTitle).fill("name" to dialog.folder.name),
@@ -238,13 +290,27 @@ fun FileDialogsHost(
                 scope.launch {
                     runCatching { env.files.deleteFolder(dialog.folder.id) }
                         .onSuccess { dialog.onDeleted() }
-                        .onFailure { if (it is CancellationException) throw it else { AppLogs.warn("files.folder_delete_failed", it); onMessage(couldNotDeleteFolder) } }
+                        .onFailure {
+                            when (it) {
+                                is CancellationException -> throw it
+                                is FolderRuleException -> ruleError = it.code
+                                else -> {
+                                    AppLogs.warn("files.folder_delete_failed", it)
+                                    onMessage(couldNotDeleteFolder)
+                                }
+                            }
+                        }
                 }
             }
         }
     }
     state.viewer?.let { request ->
-        ImageViewer(request, env, onClose = { state.viewer = null }, onMessage = onMessage)
+        ImageViewer(
+            request,
+            env,
+            onClose = { state.viewer = null },
+            onMessage = { Toast.makeText(context, it, Toast.LENGTH_LONG).show() },
+        )
     }
 }
 
@@ -256,17 +322,24 @@ private fun FileActionsSheet(
     extras: List<ExtraAction>,
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
+    onShare: () -> Unit,
+    onSave: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    RemftBottomSheet(onDismissRequest = onDismiss, modifier = Modifier.testTag("file-actions")) {
-        Column(Modifier.navigationBarsPadding()) {
+    RemftBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        modifier = Modifier.testTag("file-actions"),
+    ) {
+        Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             ListItem(
                 leadingContent = { FileThumb(row, rememberLocalFile(env, row)) },
                 headlineContent = { Text(row.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 supportingContent = { Text(formatBytes(row.sizeBytes), color = MaterialTheme.colorScheme.onSurfaceVariant) },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             )
+            OneDriveNameLine(row.localPath, env, Modifier.padding(start = Space.x4, end = Space.x4, bottom = Space.x2))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(horizontal = Space.x4))
             extras.forEach { action ->
                 SheetRow(action.icon, action.label, action.tag) {
@@ -275,6 +348,8 @@ private fun FileActionsSheet(
                 }
             }
             SheetRow(Icons.AutoMirrored.Outlined.OpenInNew, stringResource(R.string.file_openDownload), "file-action-open", onClick = onOpen)
+            SheetRow(Icons.Outlined.Share, stringResource(R.string.sharesave_share), "file-action-share", onClick = onShare)
+            SheetRow(Icons.Outlined.SaveAlt, stringResource(SaveTarget.of(row.mime).label), "file-action-save", onClick = onSave)
             SheetRow(Icons.Outlined.DriveFileRenameOutline, stringResource(R.string.file_rename), "file-action-rename", onClick = onRename)
             SheetRow(Icons.Outlined.DeleteOutline, stringResource(R.string.common_delete), "file-action-delete", danger = true, onClick = onDelete)
             Spacer(Modifier.height(Space.x2))
@@ -285,8 +360,8 @@ private fun FileActionsSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FolderActionsSheet(onDismiss: () -> Unit, onRename: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit) {
-    RemftBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.navigationBarsPadding()) {
+    RemftBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             SheetRow(Icons.Outlined.DriveFileRenameOutline, stringResource(R.string.files_renameFolder), "folder-action-rename", onClick = onRename)
             SheetRow(Icons.AutoMirrored.Outlined.DriveFileMove, stringResource(R.string.files_moveFolder), "folder-action-move", onClick = onMove)
             SheetRow(Icons.Outlined.DeleteOutline, stringResource(R.string.common_delete), "folder-action-delete", danger = true, onClick = onDelete)
@@ -311,7 +386,7 @@ private fun SheetRow(icon: ImageVector, label: String, tag: String, danger: Bool
 @Composable
 fun MoveTargetSheet(folders: List<FolderEntity>, exclude: String?, onDismiss: () -> Unit, onPick: (String?) -> Unit) {
     val entries = remember(folders, exclude) { FolderTree.flatten(folders, exclude) }
-    RemftBottomSheet(onDismissRequest = onDismiss) {
+    RemftBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         LazyColumn(contentPadding = PaddingValues(bottom = Space.x4), modifier = Modifier.navigationBarsPadding()) {
             item {
                 Text(
@@ -346,6 +421,33 @@ fun MoveTargetSheet(folders: List<FolderEntity>, exclude: String?, onDismiss: ()
 object FolderTree {
     data class Entry(val folder: FolderEntity, val depth: Int)
 
+    fun below(folders: List<FolderEntity>, start: String?): List<FolderEntity> {
+        val children = folders.groupBy { it.parentId }
+        val found = mutableListOf<FolderEntity>()
+        val seen = mutableSetOf(start)
+        fun walk(parent: String?) {
+            children[parent].orEmpty().forEach { folder ->
+                if (!seen.add(folder.id)) return@forEach
+                found += folder
+                walk(folder.id)
+            }
+        }
+        walk(start)
+        return found
+    }
+
+    fun chain(byId: Map<String, FolderEntity>, id: String?): List<FolderEntity> {
+        val chain = mutableListOf<FolderEntity>()
+        var cursor = id
+        while (cursor != null) {
+            val folder = byId[cursor] ?: break
+            if (folder in chain) break
+            chain.add(0, folder)
+            cursor = folder.parentId
+        }
+        return chain
+    }
+
     fun flatten(folders: List<FolderEntity>, exclude: String?): List<Entry> {
         val children = folders.groupBy { it.parentId }
         val excluded = mutableSetOf<String>()
@@ -370,7 +472,7 @@ object FolderTree {
 
 @Composable
 fun NameDialog(title: String, label: String, initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
-    var value by remember { mutableStateOf(initial) }
+    var value by rememberSaveable { mutableStateOf(initial) }
     RemftDialog(
         onDismissRequest = onDismiss,
         title = title,
@@ -401,6 +503,19 @@ fun ConfirmDeleteDialog(title: String, body: String, confirm: String, confirmTag
             RemftTextButton(confirm, onClick = onConfirm, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag(confirmTag))
         },
         dismissButton = { RemftTextButton(stringResource(R.string.common_cancel), onClick = onDismiss) },
+    )
+}
+
+@Composable
+private fun FolderNotEmptyDialog(folder: FolderEntity, contents: FolderContents, onDismiss: () -> Unit) {
+    val files = pluralStringResource(R.plurals.lowui_fileCount, contents.files, contents.files)
+    val body = stringResource(if (contents.filesInSubfolders == 0) R.string.folderblock_bodyFiles else R.string.folderblock_bodyNested).fill("files" to files)
+    RemftDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.folderblock_title).fill("name" to folder.name),
+        text = { Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+        confirmButton = { RemftTextButton(stringResource(R.string.folderblock_ok), onClick = onDismiss, modifier = Modifier.testTag("folder-delete-blocked-ok")) },
+        modifier = Modifier.testTag("folder-delete-blocked"),
     )
 }
 

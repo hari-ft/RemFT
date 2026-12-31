@@ -1,18 +1,19 @@
 package com.ftapps.remft.data.mirror
 
 import com.ftapps.remft.data.backup.AndroidBackupLog
-import com.ftapps.remft.data.backup.RestoreSettings
 import com.ftapps.remft.data.onedrive.OneDriveAuth
 import com.ftapps.remft.data.onedrive.OneDriveErrors
 import com.ftapps.remft.data.onedrive.OneDriveException
 import com.ftapps.remft.data.prefs.SettingsStore
 import com.ftapps.remft.domain.backup.BackupLog
+import com.ftapps.remft.domain.backup.lock.WorkLockHold
 import com.ftapps.remft.domain.backup.lock.WorkLockNames
 import com.ftapps.remft.domain.backup.lock.WorkLocks
 import com.ftapps.remft.domain.settings.SettingKeys
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -91,23 +92,12 @@ class MirrorDownloads(
             scheduleAfterRound(backoff.first())
             return
         }
-        val hold = withContext(Dispatchers.IO) { set.tryAcquire(WorkLockNames.ONEDRIVE_WORK) }
-        if (hold == null) {
-            scheduleAfterRound(backoff.first())
-            return
-        }
+        var hold: WorkLockHold? = null
         try {
-            round { set.isHeld(WorkLockNames.RESTORE) }
+            withContext(NonCancellable + Dispatchers.IO) { hold = set.tryAcquire(WorkLockNames.ONEDRIVE_WORK) }
+            if (hold == null) scheduleAfterRound(backoff.first()) else round { set.isHeld(WorkLockNames.RESTORE) }
         } finally {
-            withContext(Dispatchers.IO) { hold.release() }
-        }
-    }
-
-    private suspend fun settingsAfterFiles() {
-        try {
-            RestoreSettings.applyPending(store)
-        } catch (e: Exception) {
-            log.warn("backup.settings_apply_failed", e)
+            withContext(NonCancellable + Dispatchers.IO) { hold?.release() }
         }
     }
 
@@ -121,7 +111,6 @@ class MirrorDownloads(
         if (pending.isEmpty()) {
             failures = 0
             store.remove(SettingKeys.MirrorDownloadsPending.name)
-            settingsAfterFiles()
             mutableState.value = MirrorDownloadState()
             return
         }
@@ -166,7 +155,6 @@ class MirrorDownloads(
         if (failed == 0 && done == pending.size) {
             failures = 0
             store.remove(SettingKeys.MirrorDownloadsPending.name)
-            settingsAfterFiles()
             mutableState.value = MirrorDownloadState()
             return
         }

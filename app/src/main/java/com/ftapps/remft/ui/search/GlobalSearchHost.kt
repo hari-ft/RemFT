@@ -40,7 +40,8 @@ import com.ftapps.remft.domain.search.PaletteEntry
 import com.ftapps.remft.domain.search.SearchRecent
 import com.ftapps.remft.domain.text.fill
 import com.ftapps.remft.ui.components.RemftIconButton
-import com.ftapps.remft.ui.components.RoundIconButton
+import com.ftapps.remft.ui.files.FilesEnvironment
+import com.ftapps.remft.ui.files.LocalFilesEnvironment
 import com.ftapps.remft.ui.theme.MarkedShapes
 import com.ftapps.remft.ui.shell.FilesRoute
 import com.ftapps.remft.ui.shell.NoteRoute
@@ -50,19 +51,22 @@ import com.ftapps.remft.ui.tasks.TaskCreateSheet
 import com.ftapps.remft.ui.theme.Breakpoints
 import com.ftapps.remft.ui.theme.Space
 import kotlinx.coroutines.launch
-import com.ftapps.remft.ui.shell.switchSection
-
-fun NavHostController.openSectionFromSearch(route: Any) = switchSection(route)
+import com.ftapps.remft.ui.shell.showSection
 
 fun NavHostController.openNoteFromSearch(id: String) {
-    navigate(NoteRoute(id = id)) { launchSingleTop = true }
+    val current = currentBackStackEntry
+    val alreadyOpen = current != null && current.destination.hasRoute(NoteRoute::class) && current.toRoute<NoteRoute>().id == id
+    if (!alreadyOpen) navigate(NoteRoute(id = id))
 }
 
-fun NavHostController.openSearchItem(item: GlobalSearchItem, openNote: (String) -> Unit) {
+fun NavHostController.openSearchItem(item: GlobalSearchItem, files: FilesEnvironment?, openNote: (String) -> Unit) {
     when (item.kind) {
         GlobalSearchKind.Task -> openTask(item.id)
         GlobalSearchKind.Note -> openNote(item.id)
-        GlobalSearchKind.File -> openSectionFromSearch(FilesRoute)
+        GlobalSearchKind.File -> {
+            files?.requests?.open(item.id)
+            showSection(FilesRoute)
+        }
     }
 }
 
@@ -70,9 +74,11 @@ fun NavHostController.openSearchItem(item: GlobalSearchItem, openNote: (String) 
 fun GlobalSearchHost(
     navController: NavHostController,
     wide: Boolean,
+    short: Boolean = false,
     openNote: (String) -> Unit = { navController.openNoteFromSearch(it) },
 ) {
     val search = LocalSearchEnvironment.current ?: return
+    val files = LocalFilesEnvironment.current
     val open by search.palette.isOpen.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var createTitle by rememberSaveable { mutableStateOf<String?>(null) }
@@ -88,7 +94,8 @@ fun GlobalSearchHost(
     if (open) {
         GlobalSearchPalette(
             search = search,
-            wide = wide,
+            wide = wide && !short,
+            short = wide && short,
             onDismiss = search.palette::close,
             onChoose = { choice ->
                 search.palette.close()
@@ -97,7 +104,7 @@ fun GlobalSearchHost(
                     is PaletteEntry.Item -> {
                         val item = choice.item
                         scope.launch { runCatching { search.recents.record(SearchRecent(item.kind, item.id)) } }
-                        navController.openSearchItem(item, openNote)
+                        navController.openSearchItem(item, files, openNote)
                     }
                 }
             },
@@ -113,11 +120,12 @@ fun GlobalSearchButton(modifier: Modifier = Modifier) {
     val search = LocalSearchEnvironment.current ?: return
     val windowWidth = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
     if (windowWidth >= Breakpoints.rail) return
-    RoundIconButton(
+    RemftIconButton(
         icon = Icons.Outlined.Search,
-        contentDescription = stringResource(R.string.search_global_open),
+        label = stringResource(R.string.search_global_open),
         onClick = search.palette::open,
         modifier = modifier.testTag("global-search-button"),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 
@@ -127,7 +135,13 @@ fun GlobalSearchRailEntry(extended: Boolean, modifier: Modifier = Modifier) {
     val shortcut = stringResource(R.string.search_global_shortcut)
     val label = stringResource(R.string.search_global_openWithShortcut).fill("shortcut" to shortcut)
     if (!extended) {
-        RemftIconButton(icon = Icons.Outlined.Search, label = label, onClick = search.palette::open, modifier = modifier.fillMaxWidth().testTag("global-search-rail"))
+        RemftIconButton(
+            icon = Icons.Outlined.Search,
+            label = label,
+            onClick = search.palette::open,
+            modifier = modifier.fillMaxWidth().testTag("global-search-rail"),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         return
     }
     val scheme = MaterialTheme.colorScheme

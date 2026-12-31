@@ -19,7 +19,7 @@ object BackupFormat {
     const val DB_NAME = "remft.sqlite"
     const val SETTINGS_NAME = "settings.json"
     const val FILES_PREFIX = "files/"
-    const val MAX_MANIFEST_BYTES = 1024L * 1024L
+    const val MAX_MANIFEST_BYTES = 16L * 1024L * 1024L
     const val MAX_SETTINGS_BYTES = 64L * 1024L
     const val ZIP_MIME = "application/zip"
 }
@@ -132,6 +132,8 @@ data class BackupManifest(
         put("files", JsonArray(files.map { it.toJson() }))
         if (unavailable.isNotEmpty()) put("unavailable", JsonArray(unavailable.map { JsonPrimitive(it) }))
     }
+
+    fun encode(): String = JsonText.encode(toJson())
 
     fun toPrettyJson(): String = JsonText.encodePretty(toJson())
 

@@ -1,5 +1,6 @@
 package com.ftapps.remft.domain.quickadd
 
+import com.ftapps.remft.domain.repeat.RepeatSeason
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -48,8 +49,12 @@ data class QuickRepeatRule(
     val byMonth: List<Int> = emptyList(),
     val end: QuickRepeatEnd = QuickRepeatEnd.Never,
     val basis: QuickRepeatBasis = QuickRepeatBasis.Calendar,
+    val season: RepeatSeason? = null,
 ) {
     val isAfterCompletion: Boolean get() = basis == QuickRepeatBasis.Completion
+
+    val takesDateRange: Boolean
+        get() = !isAfterCompletion && (freq == QuickRepeatFreq.Daily || freq == QuickRepeatFreq.Weekly)
 
     fun toJson(): JsonObject = buildJsonObject {
         put("freq", freq.id)
@@ -59,6 +64,10 @@ data class QuickRepeatRule(
         if (byMonth.isNotEmpty()) put("byMonth", JsonArray(byMonth.map { JsonPrimitive(it) }))
         put("end", end.toJson())
         if (isAfterCompletion) put("basis", QuickRepeatBasis.Completion.id)
+        if (season != null) {
+            put("basis", "season")
+            put("season", season.toJson())
+        }
     }
 
     companion object {

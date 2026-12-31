@@ -1,5 +1,7 @@
 package com.ftapps.remft.domain.quickadd
 
+import com.ftapps.remft.domain.repeat.Recurrence
+import com.ftapps.remft.domain.repeat.RepeatRule
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -8,6 +10,7 @@ internal object QuickRepeatDays {
 
     fun isValid(rule: QuickRepeatRule): Boolean {
         if (rule.interval !in 1..366) return false
+        if (rule.season != null && !rule.takesDateRange) return false
         if (rule.isAfterCompletion) {
             if (rule.freq == QuickRepeatFreq.Yearly) return false
             if (rule.byWeekday.isNotEmpty() || rule.byMonthDay.isNotEmpty() || rule.byMonth.isNotEmpty()) return false
@@ -40,6 +43,7 @@ internal object QuickRepeatDays {
 
     fun firstDays(rule: QuickRepeatRule, anchor: LocalDate, max: Int): List<LocalDate> {
         require(isValid(rule))
+        if (rule.season != null) return seasonDays(rule, anchor, max)
         val until = (rule.end as? QuickRepeatEnd.Until)?.let { LocalDate.parse(it.until) }
         val limit = (rule.end as? QuickRepeatEnd.Count)?.count
         if (rule.isAfterCompletion) {
@@ -59,6 +63,11 @@ internal object QuickRepeatDays {
             }
         }
         return out
+    }
+
+    private fun seasonDays(rule: QuickRepeatRule, anchor: LocalDate, max: Int): List<LocalDate> {
+        val full = requireNotNull(RepeatRule.fromJson(rule.toJson()))
+        return Recurrence.expand(full, anchor = anchor.toString(), max = max).map(LocalDate::parse)
     }
 
     private fun weekdayIndex(day: LocalDate): Int = day.dayOfWeek.value - 1

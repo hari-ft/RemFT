@@ -13,6 +13,7 @@ object SettingKeys {
     val BinEnabled = SettingKey("remft_bin_enabled", "true", true)
     val BinAutoDelete = SettingKey("remft_bin_auto_delete", "true", true)
     val BinDays = SettingKey("remft_bin_days", "30", true)
+    val DeletedInOneDrive = SettingKey("remft_onedrive_deleted", "review", true)
     val AutoBackupSchedule = SettingKey("remft_auto_backup_schedule", null, true)
     val AutoBackupKeepDays = SettingKey("remft_auto_backup_keep_days", "7", true)
     val HomeCalendarVisible = SettingKey("remft_home_calendar_visible", "true", true)
@@ -22,6 +23,9 @@ object SettingKeys {
     val FilesSort = SettingKey("remft_files_sort", "date:desc", true)
     val NotesViewMode = SettingKey("remft_notes_view_mode", "list", true)
     val OnboardingSeen = SettingKey("remft_onboarding_seen_v1", null, true)
+    val VoiceButtons = SettingKey("remft_voice_buttons", "true", true)
+    val VoiceLanguage = SettingKey("remft_voice_language", null, true)
+    val VoicePreferOffline = SettingKey("remft_voice_prefer_offline", "false", true)
 
     val LocalWorkspaceId = SettingKey("remft_local_workspace_id", null, false)
     val LastBackupAt = SettingKey("remft_last_backup_at", null, false)
@@ -38,6 +42,10 @@ object SettingKeys {
     val AutoBackupWakeSlots = SettingKey("remft_auto_backup_wake_slots", null, false)
     val MirrorDownloadsPending = SettingKey("remft_mirror_downloads_pending", null, false)
     val MirrorReviewSweptAt = SettingKey("remft_mirror_review_swept_at", null, false)
+    val MirrorFolders = SettingKey("remft_mirror_folders", null, false)
+    val MirrorBinLeftovers = SettingKey("remft_mirror_bin_leftovers", null, false)
+    val MirrorAccount = SettingKey("remft_mirror_account", null, false)
+    val MirrorLastSync = SettingKey("remft_mirror_last_sync", null, false)
     val RestorePendingSettings = SettingKey("remft_restore_pending_settings", null, false)
     val RestoreRolledBackAt = SettingKey("remft_restore_rolled_back_at", null, false)
     val ExternalRecents = SettingKey("remft_external_recents", null, false)
@@ -46,12 +54,13 @@ object SettingKeys {
 
     val all: List<SettingKey> = listOf(
         AlarmSound, ReminderSound, ReminderProfile, SnoozePresets, NotificationPrivacy, DateFormat,
-        NoteSourceStyling, BinEnabled, BinAutoDelete, BinDays, AutoBackupSchedule, AutoBackupKeepDays,
+        NoteSourceStyling, BinEnabled, BinAutoDelete, BinDays, DeletedInOneDrive, AutoBackupSchedule, AutoBackupKeepDays,
         HomeCalendarVisible, TasksSort, InboxSort, NotesSort, FilesSort, NotesViewMode, OnboardingSeen,
+        VoiceButtons, VoiceLanguage, VoicePreferOffline,
         LocalWorkspaceId, LastBackupAt, BackupReminderDismissed, OneDriveOn, OneDriveAccount,
         OneDriveReconnect, AutoBackupLastOk, AutoBackupLastSize, AutoBackupPaused, AutoBackupDropAccepted,
         AutoBackupUnavailable, AutoBackupStatusOneDrive, AutoBackupWakeSlots, MirrorDownloadsPending,
-        MirrorReviewSweptAt, RestorePendingSettings, RestoreRolledBackAt, ExternalRecents, SearchRecent,
+        MirrorReviewSweptAt, MirrorFolders, MirrorBinLeftovers, MirrorAccount, MirrorLastSync, RestorePendingSettings, RestoreRolledBackAt, ExternalRecents, SearchRecent,
         DynamicColor,
     )
 
@@ -65,6 +74,14 @@ enum class DateFormatId(val id: String) {
 
     companion object {
         fun parse(value: String?): DateFormatId = entries.firstOrNull { it.id == value } ?: System
+    }
+}
+
+enum class DeletedCopy(val id: String) {
+    Review("review"), Delete("delete");
+
+    companion object {
+        fun parse(value: String?): DeletedCopy = entries.firstOrNull { it.id == value } ?: Review
     }
 }
 

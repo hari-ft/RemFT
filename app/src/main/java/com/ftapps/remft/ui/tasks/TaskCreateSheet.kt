@@ -27,7 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Alarm
-import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.NotificationImportant
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -50,8 +50,10 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ftapps.remft.R
 import com.ftapps.remft.domain.tasks.Change
@@ -63,6 +65,7 @@ import com.ftapps.remft.domain.tasks.TaskPriority
 import com.ftapps.remft.ui.repeat.CreateSheetRepeatRow
 import com.ftapps.remft.ui.repeat.RepeatDraft
 import com.ftapps.remft.ui.theme.Breakpoints
+import com.ftapps.remft.ui.theme.Sizes
 import com.ftapps.remft.ui.theme.Space
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -73,6 +76,25 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.InputChipDefaults
+import androidx.compose.ui.text.style.TextOverflow
+import com.ftapps.remft.domain.text.fill
+import com.ftapps.remft.ui.components.ChipRow
+import com.ftapps.remft.ui.files.AttachButton
+import com.ftapps.remft.ui.files.FilesEnvironment
+import com.ftapps.remft.ui.files.LocalFilesEnvironment
+import com.ftapps.remft.ui.files.PickedFile
+import com.ftapps.remft.ui.files.UploadTarget
+import com.ftapps.remft.data.voice.VoiceText
+import com.ftapps.remft.ui.voice.LocalVoiceEnvironment
+import com.ftapps.remft.ui.voice.VoiceMicButton
+
+private const val PINNED_SAVE_MIN_HEIGHT = 480
+private val SheetIconInset = 2.dp
 
 class TaskSheetState(
     title: String,
@@ -163,6 +185,7 @@ fun TaskCreateSheet(
     initialDue: LocalDateTime? = null,
     editing: Task? = null,
     initialTitle: String = "",
+    initialPicks: List<PickedFile> = emptyList(),
 ) {
     val env = LocalTasksEnvironment.current
     val repository = env.repository
@@ -174,13 +197,28 @@ fun TaskCreateSheet(
     val repeatDraft = rememberSaveable(saver = RepeatDraft.Saver) { RepeatDraft() }
     var titleError by rememberSaveable { mutableStateOf(false) }
     val session = rememberSaveable { UUID.randomUUID().toString() }
-    val saver: TaskSheetViewModel = viewModel(key = "task-sheet-$session") { TaskSheetViewModel(env) }
+    val files = LocalFilesEnvironment.current
+    val saver: TaskSheetViewModel = viewModel(key = "task-sheet-$session") { TaskSheetViewModel(env, attach = files?.let(::taskUploader)) }
     val saveState by saver.state.collectAsStateWithLifecycle()
+    val picks by saver.picks.collectAsStateWithLifecycle()
+    var seeded by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(saver) {
+        if (!seeded) {
+            seeded = true
+            if (initialPicks.isNotEmpty()) saver.addPicks(initialPicks)
+        }
+    }
+    val dismiss: () -> Unit = {
+        saver.discard()
+        onDismiss()
+    }
     val saving = saveState == SheetSave.Saving
     LaunchedEffect(saveState) {
         if (saveState == SheetSave.Saved) onDismiss()
     }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val saveScrolls = LocalConfiguration.current.screenHeightDp < PINNED_SAVE_MIN_HEIGHT
+    val saveLabel = stringResource(if (editing != null) R.string.common_save else R.string.task_createTask)
     val save: () -> Unit = save@{
         if (state.title.isBlank()) {
             titleError = true
@@ -199,7 +237,7 @@ fun TaskCreateSheet(
                 ),
             )
         } else {
-            val rule = repeatDraft.rule
+            val repeatFrom = repeatDraft.settle(state, now())
             saver.create(
                 TaskDraft(
                     title = state.title.trim(),
@@ -209,13 +247,13 @@ fun TaskCreateSheet(
                     remindAt = state.remindAt?.toInstant(zone),
                     isUrgent = state.isUrgent,
                 ),
-                rule,
-                rule?.let { repeatDraft.anchor(state, now()).toInstant(zone) },
+                repeatDraft.rule,
+                repeatFrom?.toInstant(zone),
             )
         }
     }
     RemftBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = dismiss,
         sheetState = sheetState,
         modifier = Modifier.testTag("task-sheet"),
     ) {
@@ -242,6 +280,10 @@ fun TaskCreateSheet(
                         null
                     },
                     singleLine = true,
+                    trailingIcon = voiceTrailing("voice-task-title", stringResource(R.string.voice_speakTitle)) { spoken ->
+                        state.title = VoiceText.append(state.title, spoken)
+                        if (state.title.isNotBlank()) titleError = false
+                    },
                     shape = MarkedShapes.small,
                     colors = sheetFieldColors(),
                     modifier = Modifier.fillMaxWidth().testTag("task-sheet-title"),
@@ -254,6 +296,9 @@ fun TaskCreateSheet(
                     placeholder = { Text(stringResource(R.string.task_descriptionHint)) },
                     minLines = 1,
                     maxLines = 4,
+                    trailingIcon = voiceTrailing("voice-task-notes", stringResource(R.string.voice_speakNotes)) { spoken ->
+                        state.description = VoiceText.append(state.description, spoken)
+                    },
                     shape = MarkedShapes.small,
                     colors = sheetFieldColors(),
                     modifier = Modifier.fillMaxWidth().testTag("task-sheet-description"),
@@ -271,16 +316,13 @@ fun TaskCreateSheet(
                     DateTimeField(
                         tag = "task-sheet-due",
                         label = stringResource(R.string.task_due),
-                        icon = Icons.Outlined.Flag,
+                        icon = Icons.Outlined.Event,
                         value = state.dueAt,
                         now = now,
                         clearDescription = stringResource(R.string.task_clearDue),
-                        onChanged = {
-                            state.changeDue(it, now())
-                            repeatDraft.onDueTouched()
-                        },
+                        onChanged = { repeatDraft.changeDue(state, it, now()) },
                         modifier = Modifier.padding(start = Space.x4, end = Space.x3, top = Space.x1, bottom = Space.x3),
-                        leadingInset = 0.dp,
+                        leadingInset = SheetIconInset,
                     )
                 }
                 Spacer(Modifier.height(Space.x2))
@@ -293,9 +335,9 @@ fun TaskCreateSheet(
                         now = now,
                         deadline = state.dueAt,
                         clearDescription = stringResource(R.string.task_clearReminder),
-                        onChanged = { state.changeRemind(it) },
+                        onChanged = { repeatDraft.changeRemind(state, it) },
                         modifier = Modifier.padding(start = Space.x4, end = Space.x3, top = Space.x1, bottom = Space.x3),
-                        leadingInset = 0.dp,
+                        leadingInset = SheetIconInset,
                     )
                 }
                 Spacer(Modifier.height(Space.x2))
@@ -305,6 +347,10 @@ fun TaskCreateSheet(
                 if (editing == null && env.series != null) {
                     Spacer(Modifier.height(Space.x2))
                     SheetSurface { CreateSheetRepeatRow(repeatDraft, state, now) }
+                }
+                if (files != null) {
+                    Spacer(Modifier.height(Space.x2))
+                    SheetSurface { SheetAttachments(picks, saver::addPicks, saver::removePick) }
                 }
                 if (state.isUrgent && state.dueAt == null && state.remindAt == null) {
                     Text(
@@ -327,14 +373,61 @@ fun TaskCreateSheet(
                             .testTag("task-sheet-error"),
                     )
                 }
+                if (saveScrolls) SheetSaveButton(saveLabel, saving, save, sidePadding = 0.dp)
             }
-            SheetSaveButton(stringResource(if (editing != null) R.string.common_save else R.string.task_createTask), saving, save)
+            if (!saveScrolls) SheetSaveButton(saveLabel, saving, save)
+        }
+    }
+}
+
+fun taskUploader(files: FilesEnvironment): suspend (String, List<PickedFile>) -> Unit = { taskId, picks ->
+    files.uploads.enqueueAll(UploadTarget(files.files.workspace(), "task", taskId), picks)
+}
+
+@Composable
+private fun SheetAttachments(picks: List<PickedFile>, onPicked: (List<PickedFile>) -> Unit, onRemove: (Int) -> Unit) {
+    val context = LocalContext.current
+    val pickFailed = stringResource(R.string.file_pickFailed)
+    val removeLabel = stringResource(R.string.taskattach_removePick)
+    Column(Modifier.padding(start = Space.x4, end = Space.x3, top = Space.x2, bottom = Space.x3).testTag("task-sheet-attachments")) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.task_attachments),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+            )
+            AttachButton(
+                onPicked = onPicked,
+                onFailed = { android.widget.Toast.makeText(context, pickFailed, android.widget.Toast.LENGTH_SHORT).show() },
+                tag = "task-sheet-attach",
+            )
+        }
+        if (picks.isNotEmpty()) {
+            Spacer(Modifier.height(Space.x2))
+            ChipRow(Modifier.testTag("task-sheet-picks")) {
+                picks.forEachIndexed { index, pick ->
+                    InputChip(
+                        selected = false,
+                        onClick = { onRemove(index) },
+                        label = { Text(pick.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp)) },
+                        trailingIcon = {
+                            Icon(
+                                Icons.Outlined.Close,
+                                contentDescription = removeLabel.fill("name" to pick.name),
+                                modifier = Modifier.size(InputChipDefaults.IconSize),
+                            )
+                        },
+                        shape = MarkedShapes.pill,
+                        modifier = Modifier.testTag("task-sheet-pick-$index"),
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-fun SheetSaveButton(text: String, saving: Boolean, onClick: () -> Unit) {
+fun SheetSaveButton(text: String, saving: Boolean, onClick: () -> Unit, sidePadding: Dp = Space.x6) {
     Button(
         onClick = onClick,
         enabled = !saving,
@@ -342,8 +435,8 @@ fun SheetSaveButton(text: String, saving: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-            .padding(start = Space.x6, end = Space.x6, top = Space.x2, bottom = Space.x4)
-            .heightIn(min = 48.dp)
+            .padding(start = sidePadding, end = sidePadding, top = Space.x2, bottom = Space.x4)
+            .heightIn(min = 44.dp)
             .testTag("task-sheet-create"),
     ) {
         if (saving) {
@@ -374,6 +467,14 @@ fun SheetHeading(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
+private fun voiceTrailing(tag: String, label: String, onText: (String) -> Unit): (@Composable () -> Unit)? {
+    val env = LocalVoiceEnvironment.current ?: return null
+    val show by env.showButtons.collectAsStateWithLifecycle(false)
+    if (!show) return null
+    return { VoiceMicButton(tag = tag, label = label, onText = onText) }
+}
+
+@Composable
 fun sheetFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedContainerColor = MaterialTheme.colorScheme.surface,
     unfocusedContainerColor = MaterialTheme.colorScheme.surface,
@@ -393,7 +494,7 @@ fun UrgentSwitch(checked: Boolean, onChange: (Boolean) -> Unit, tag: String) {
             {
                 Box(
                     Modifier
-                        .size(40.dp)
+                        .size(Sizes.avatar + 4.dp)
                         .background(if (checked) urgent.container else RemftTheme.tonal.level2, MarkedShapes.pill)
                         .testTag("$tag-icon"),
                     contentAlignment = Alignment.Center,
@@ -460,7 +561,7 @@ private fun TaskSheetPreviewContent() {
                     DateTimeFieldContent(
                         tag = "preview-due",
                         label = "Due",
-                        icon = Icons.Outlined.Flag,
+                        icon = Icons.Outlined.Event,
                         dateText = "Sun, 22 Nov 2026",
                         timeText = "6:00 pm",
                         isSet = true,

@@ -3,6 +3,7 @@ package com.ftapps.remft.domain.repeat
 import com.ftapps.remft.domain.settings.DateFormatId
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.time.LocalDate
 
 class RepeatSentenceTest {
     private val sentence = RepeatSentence(EnglishRepeatStrings)
@@ -134,6 +135,23 @@ class RepeatSentenceTest {
         assertEquals(
             "1 week after completion · 4 times",
             say(RepeatRule(RepeatFreq.Weekly, basis = RepeatBasis.Completion, end = RepeatEnd.Count(4))),
+        )
+    }
+
+    @Test
+    fun `the days alone, without how often`() {
+        val anchor = LocalDate.of(2026, 11, 21)
+        fun days(rule: RepeatRule) = sentence.days(rule, anchor)
+        assertEquals("", days(RepeatRule(RepeatFreq.Daily)))
+        assertEquals("Saturday", days(RepeatRule(RepeatFreq.Weekly)))
+        assertEquals("the 21st", days(RepeatRule(RepeatFreq.Monthly)))
+        assertEquals("the 1st, the last day", days(RepeatRule(RepeatFreq.Monthly, byMonthDay = listOf(1, -1))))
+        assertEquals("the 21st · Feb, May, Aug, Nov", days(RepeatRule(RepeatFreq.Monthly, byMonthDay = listOf(21), byMonth = listOf(2, 5, 8, 11))))
+        assertEquals("21 November", days(RepeatRule(RepeatFreq.Yearly, byMonthDay = listOf(21), byMonth = listOf(11))))
+        assertEquals("the 21st · Feb, Nov", days(RepeatRule(RepeatFreq.Yearly, byMonthDay = listOf(21), byMonth = listOf(11, 2))))
+        assertEquals(
+            "the second Tuesday · Mar",
+            days(RepeatRule(RepeatFreq.Yearly, byWeekday = listOf(WeekdayPick("TU", 2)), byMonth = listOf(3))),
         )
     }
 

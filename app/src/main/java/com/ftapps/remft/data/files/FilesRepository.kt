@@ -3,10 +3,11 @@ package com.ftapps.remft.data.files
 import androidx.room.withTransaction
 import com.ftapps.remft.data.bin.BinMapping.toBin
 import com.ftapps.remft.data.bin.RecycleBin
-import com.ftapps.remft.data.db.RemftDatabase
+import com.ftapps.remft.data.db.DatabaseSource
 import com.ftapps.remft.data.db.entity.FileRowEntity
 import com.ftapps.remft.data.db.entity.FolderEntity
 import com.ftapps.remft.data.db.entity.TaskEntity
+import com.ftapps.remft.data.db.read
 import com.ftapps.remft.domain.Fold
 import com.ftapps.remft.domain.Ulid
 import com.ftapps.remft.domain.backup.bin.BinPayload
@@ -17,19 +18,21 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.time.Clock
 
 class FolderRuleException(val code: String) : Exception(code)
 
-data class SubtreeCounts(val folders: Int, val files: Int)
+data class FolderContents(val subfolders: Int, val files: Int, val filesInSubfolders: Int = 0) {
+    val deletable: Boolean get() = files == 0
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class FilesRepository(
-    private val database: () -> RemftDatabase,
+    private val database: DatabaseSource,
     private val workspaceId: suspend () -> String,
     private val bin: RecycleBin,
-    private val attachments: AttachmentStore,
     private val clock: Clock = Clock.systemUTC(),
 ) {
     private val dao: FilesDao get() = database().filesDao()
@@ -37,7 +40,7 @@ class FilesRepository(
     suspend fun workspace(): String = workspaceId()
 
     private fun <T> scoped(block: (FilesDao, String) -> Flow<T>): Flow<T> =
-        flow { emit(workspaceId()) }.flatMapLatest { block(dao, it) }.flowOn(Dispatchers.IO)
+        database.watch { db -> flow { emit(workspaceId()) }.flatMapLatest { block(db.filesDao(), it) } }.flowOn(Dispatchers.IO)
 
     fun watchFolders(): Flow<List<FolderEntity>> = scoped { dao, ws -> dao.watchFolders(ws) }
 
@@ -45,25 +48,36 @@ class FilesRepository(
 
     fun watchSources(): Flow<List<SourcedFileRow>> = scoped { dao, ws -> dao.watchSources(ws) }
 
+    fun watchFolderFileCounts(): Flow<Map<String, Int>> =
+        database.watch { it.filesDao().watchFolderFileCounts() }
+            .map { rows -> rows.associate { it.folderId to it.files } }
+            .flowOn(Dispatchers.IO)
+
     fun watchCompleted(limit: Int): Flow<List<TaskEntity>> = scoped { dao, ws -> dao.watchCompleted(ws, limit) }
 
     fun watchTarget(targetType: String, targetId: String): Flow<List<FileRowEntity>> =
-        flow { emit(Unit) }.flatMapLatest { dao.watchForTarget(targetType, targetId) }.flowOn(Dispatchers.IO)
+        database.watch { it.filesDao().watchForTarget(targetType, targetId) }.flowOn(Dispatchers.IO)
+
+    fun watchAttachedTaskIds(): Flow<Set<String>> =
+        database.watch { it.filesDao().watchTaskIdsWithFiles() }.map { it.toSet() }.flowOn(Dispatchers.IO)
 
     fun watchFile(id: String): Flow<FileRowEntity?> =
-        flow { emit(Unit) }.flatMapLatest { dao.watchFile(id) }.flowOn(Dispatchers.IO)
+        database.watch { it.filesDao().watchFile(id) }.flowOn(Dispatchers.IO)
 
-    suspend fun file(id: String): FileRowEntity? = withContext(Dispatchers.IO) { dao.file(id) }
+    suspend fun file(id: String): FileRowEntity? = withContext(Dispatchers.IO) { database.read { it.filesDao().file(id) } }
 
     suspend fun folderChain(folderId: String?): List<FolderEntity> = withContext(Dispatchers.IO) {
-        val chain = mutableListOf<FolderEntity>()
-        var cursor = folderId
-        while (cursor != null && chain.none { it.id == cursor }) {
-            val folder = dao.folder(cursor) ?: break
-            chain.add(0, folder)
-            cursor = folder.parentId
+        database.read { db ->
+            val dao = db.filesDao()
+            val chain = mutableListOf<FolderEntity>()
+            var cursor = folderId
+            while (cursor != null && chain.none { it.id == cursor }) {
+                val folder = dao.folder(cursor) ?: break
+                chain.add(0, folder)
+                cursor = folder.parentId
+            }
+            chain
         }
-        chain
     }
 
     suspend fun createFolder(name: String, parentId: String?): String = withContext(Dispatchers.IO) {
@@ -102,37 +116,32 @@ class FilesRepository(
         }
     }
 
-    suspend fun subtreeCounts(folderId: String): SubtreeCounts = withContext(Dispatchers.IO) {
-        val ws = workspaceId()
-        val ids = subtreeIds(dao, ws, folderId)
-        SubtreeCounts(ids.size, dao.workspaceFilesIn(ws, ids).size)
+    suspend fun folderContents(folderId: String): FolderContents = withContext(Dispatchers.IO) {
+        val ids = subtreeIds(dao, workspaceId(), folderId)
+        val files = dao.filesInFolders(ids)
+        FolderContents(ids.size - 1, files, files - dao.filesInFolders(listOf(folderId)))
     }
 
     suspend fun deleteFolder(folderId: String) = withContext(Dispatchers.IO) {
         val ws = workspaceId()
         val toBin = bin.enabled()
-        var removed = emptyList<String?>()
         val db = database()
         db.withTransaction {
             val dao = db.filesDao()
+            val root = dao.folder(folderId) ?: return@withTransaction
             val ids = subtreeIds(dao, ws, folderId)
-            val files = dao.workspaceFilesIn(ws, ids)
-            removed = files.map { it.localPath }
+            if (dao.filesInFolders(ids) > 0) throw FolderRuleException(NOT_EMPTY)
             if (toBin) {
-                val folders = dao.folders(ids)
-                val root = folders.firstOrNull { it.id == folderId }
                 bin.add(
                     kind = "folder",
                     workspaceId = ws,
                     entityId = folderId,
-                    title = root?.name.orEmpty(),
-                    payload = BinPayload(folders = folders.map { it.toBin() }, files = files.map { it.toBin() }),
+                    title = root.name,
+                    payload = BinPayload(folders = dao.folders(ids).map { it.toBin() }, files = emptyList()),
                 )
             }
-            if (files.isNotEmpty()) dao.deleteFiles(files.map { it.id })
             dao.deleteFolders(ids)
         }
-        if (!toBin) attachments.deleteBytes(removed)
     }
 
     private suspend fun assertName(dao: FilesDao, ws: String, parentId: String?, name: String, exceptId: String?) {
@@ -184,6 +193,7 @@ class FilesRepository(
         const val NAME_TAKEN = "FOLDER_NAME_TAKEN"
         const val TOO_DEEP = "FOLDER_TOO_DEEP"
         const val CYCLE = "FOLDER_CYCLE"
+        const val NOT_EMPTY = "FOLDER_NOT_EMPTY"
         private const val UNREACHABLE = 1 shl 20
     }
 }

@@ -2397,6 +2397,50 @@
   },
   {
    "group": "negative",
+   "text": "Buy 10.5 kg rice",
+   "expect": {
+    "title": "Buy 10.5 kg rice",
+    "due": null,
+    "repeat": null,
+    "priority": null,
+    "kinds": []
+   }
+  },
+  {
+   "group": "negative",
+   "text": "Call 24/7 helpline",
+   "expect": {
+    "title": "Call 24/7 helpline",
+    "due": null,
+    "repeat": null,
+    "priority": null,
+    "kinds": []
+   }
+  },
+  {
+   "group": "negative",
+   "text": "Run for 10.5 km",
+   "expect": {
+    "title": "Run for 10.5 km",
+    "due": null,
+    "repeat": null,
+    "priority": null,
+    "kinds": []
+   }
+  },
+  {
+   "group": "negative",
+   "text": "Battery at 10.5 %",
+   "expect": {
+    "title": "Battery at 10.5 %",
+    "due": null,
+    "repeat": null,
+    "priority": null,
+    "kinds": []
+   }
+  },
+  {
+   "group": "negative",
    "text": "sat on the chair",
    "expect": {
     "title": "sat on the chair",

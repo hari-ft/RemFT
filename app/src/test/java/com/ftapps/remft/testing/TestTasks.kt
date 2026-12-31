@@ -42,8 +42,8 @@ class TestTasks(
         TestDatabases.create(file, seed)
         holder = DatabaseHolder(context, file)
         identity = LocalIdentityRepository({ holder.db.identityDao() }, settings)
-        series = SeriesRepository({ holder.db }, clock, scope, binSettings::binEnabled, attachments)
-        repository = TasksRepository({ holder.db }, identity, binSettings, clock, attachments, series)
+        series = SeriesRepository(holder, clock, scope, binSettings::binEnabled, attachments)
+        repository = TasksRepository(holder, identity, binSettings, clock, attachments, series)
         environment = TasksEnvironment(repository, settings, pendingDeletes, series = series)
     }
 

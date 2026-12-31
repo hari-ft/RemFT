@@ -1,6 +1,8 @@
 package com.ftapps.remft.ui.settings
 
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +22,7 @@ import androidx.compose.material.icons.outlined.Copyright
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Schedule
@@ -80,6 +83,7 @@ fun SettingsScreen(
     onOpenCompleted: () -> Unit = {},
     onOpenScheduled: () -> Unit = {},
     onOpenBin: () -> Unit = {},
+    onOpenVoice: () -> Unit = {},
 ) {
     var licences by remember { mutableStateOf(false) }
     SectionScaffold(title = stringResource(R.string.settings_title), onBack = onBack) { padding ->
@@ -90,6 +94,7 @@ fun SettingsScreen(
                     SettingsRow(Icons.Outlined.Tune, stringResource(R.string.settings_group_general), stringResource(R.string.settings_group_generalSub), "settings-general", onClick = onOpenGeneral)
                     SettingsRow(Icons.Outlined.NotificationsActive, stringResource(R.string.settings_group_notifications), stringResource(R.string.settings_group_notificationsSub), "settings-notifications", onClick = onOpenNotifications)
                     SettingsRow(Icons.Outlined.Security, stringResource(R.string.settings_group_permissions), stringResource(R.string.settings_group_permissionsSub), "settings-permissions", onClick = onOpenPermissions)
+                    SettingsRow(Icons.Outlined.Mic, stringResource(R.string.voice_title), stringResource(R.string.voice_sub), "settings-voice", onClick = onOpenVoice)
                 }
             }
             item { SettingsSectionHeader(stringResource(R.string.setx_sectionData)) }
@@ -215,7 +220,7 @@ fun NoteSourceStyling.label(): Int = when (this) {
 @Composable
 private fun DateFormatSheet(current: DateFormatId, onPick: (DateFormatId) -> Unit, onDismiss: () -> Unit) {
     RemftBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.navigationBarsPadding().padding(horizontal = Space.x4)) {
+        Column(Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = Space.x4)) {
             SheetTitle(stringResource(R.string.settings_dateFormat_title))
             SettingsCard {
                 DateFormats.specs.forEach { spec ->
@@ -245,7 +250,7 @@ private fun StylingSheet(current: NoteSourceStyling, onPick: (NoteSourceStyling)
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val highlight = RemftThemeExtras.colors.warning.copy(alpha = 0.3f)
     RemftBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.navigationBarsPadding().padding(horizontal = Space.x4)) {
+        Column(Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = Space.x4)) {
             SheetTitle(stringResource(R.string.settings_noteSourceStyling_title))
             SettingsCard {
                 NoteSourceStyling.entries.forEach { option ->
@@ -300,7 +305,7 @@ private fun SelectedMark() {
 @Composable
 private fun StylingOption(sample: AnnotatedString, label: String, selected: Boolean, modifier: Modifier = Modifier) {
     Row(
-        modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = Space.x4, end = Space.x3, top = Space.x3, bottom = Space.x3),
+        modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = Space.x4, end = Space.x3, top = Space.x2 + 2.dp, bottom = Space.x2 + 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {

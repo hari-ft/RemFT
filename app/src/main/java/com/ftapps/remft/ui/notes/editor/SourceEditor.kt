@@ -9,10 +9,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
@@ -24,12 +30,14 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -46,6 +54,9 @@ import com.ftapps.remft.domain.settings.NoteSourceStyling
 import com.ftapps.remft.ui.theme.JetBrainsMono
 import com.ftapps.remft.ui.theme.RemftTheme
 import com.ftapps.remft.ui.theme.Space
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlin.math.roundToInt
 
 data class SourcePalette(val body: Color, val marker: Color, val accent: Color, val link: Color, val code: Color, val mark: Color)
 
@@ -168,16 +179,29 @@ fun SourceEditor(
     val transformation = remember(styling, palette, caretLine, windowCaret) { SourceStylingTransformation(styling, palette, caretLine, windowCaret) }
     val label = stringResource(R.string.note_bodyLabel)
     val style = TextStyle(fontFamily = JetBrainsMono, fontSize = MaterialTheme.typography.bodyLarge.fontSize, lineHeight = 1.5.em, color = palette.body)
-    Box(modifier.verticalScroll(rememberScrollState())) {
+    val scroll = rememberScrollState()
+    val textLayout = remember { mutableStateOf<TextLayoutResult?>(null) }
+    var focused by remember { mutableStateOf(false) }
+    val topPadding = with(LocalDensity.current) { Space.x2.toPx() }
+    LaunchedEffect(value.selection) {
+        if (focused || value.selection.collapsed) return@LaunchedEffect
+        val shown = snapshotFlow { textLayout.value }.filterNotNull().first { it.layoutInput.text.length == value.text.length }
+        val line = shown.getCursorRect(value.selection.min).translate(0f, topPadding)
+        val visible = line.top >= scroll.value && line.bottom <= scroll.value + scroll.viewportSize
+        if (!visible) scroll.animateScrollTo((line.top - scroll.viewportSize / 2).roundToInt().coerceAtLeast(0))
+    }
+    Box(modifier.verticalScroll(scroll)) {
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
+            onTextLayout = { textLayout.value = it },
             textStyle = style,
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             visualTransformation = transformation,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = Space.x5, vertical = Space.x2)
+                .onFocusChanged { focused = it.isFocused }
                 .focusRequester(focusRequester)
                 .onPreviewKeyEvent { handleEditorKey(it, shortcuts) }
                 .semantics { contentDescription = label }

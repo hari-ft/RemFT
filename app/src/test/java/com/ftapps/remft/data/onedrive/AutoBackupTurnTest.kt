@@ -1,6 +1,7 @@
 package com.ftapps.remft.data.onedrive
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.ftapps.remft.data.mirror.BackupMirror
 import com.ftapps.remft.data.mirror.FakeRemote
 import com.ftapps.remft.data.mirror.FileMirror
 import com.ftapps.remft.data.mirror.SupportMirrorSql
@@ -11,9 +12,15 @@ import com.ftapps.remft.domain.backup.BuiltBackup
 import com.ftapps.remft.domain.backup.lock.WorkLockNames
 import com.ftapps.remft.domain.backup.lock.WorkLocks
 import com.ftapps.remft.domain.settings.SettingKeys
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -27,6 +34,9 @@ class AutoBackupTurnTest {
     private lateinit var rig: OneDriveRig
     private lateinit var locks: WorkLocks
     private val destination = FakeDestination()
+    private val noDatabase: BackupMirror by lazy {
+        FileMirror(SupportMirrorSql { throw IllegalStateException("no database here") }, FakeRemote(), File(rig.root, "files"), rig.store)
+    }
 
     @Before
     fun setUp() {
@@ -40,10 +50,14 @@ class AutoBackupTurnTest {
         rig.close()
     }
 
-    private fun turn(lockWait: Duration = Duration.ofSeconds(10)) = AutoBackupTurn(
+    private fun turn(
+        lockWait: Duration = Duration.ofSeconds(10),
+        mirror: BackupMirror = noDatabase,
+        booker: WakeBooker = WakeBooker { },
+    ) = AutoBackupTurn(
         store = rig.store,
         auth = rig.auth(),
-        mirror = FileMirror(SupportMirrorSql { throw IllegalStateException("no database here") }, FakeRemote(), File(rig.root, "files"), rig.store),
+        mirror = mirror,
         runner = {
             AutoBackupRunner(
                 store = rig.store,
@@ -59,7 +73,7 @@ class AutoBackupTurnTest {
                 log = BackupLog.None,
             )
         },
-        wake = BackupWake(rig.store, WakeBooker { }, log = BackupLog.None),
+        wake = BackupWake(rig.store, booker, log = BackupLog.None),
         locks = { locks },
         restoring = { false },
         clock = { rig.now },
@@ -106,5 +120,75 @@ class AutoBackupTurnTest {
         assertEquals(AutoBackupOutcome.Busy, turn().run(force = true))
         restore.join()
         assertTrue(destination.uploads.isEmpty())
+    }
+
+    @Test
+    fun aCancelledSyncLetsGoOfTheLockSoTheNextOneRuns() = runBlocking {
+        rig.tokens.write("R")
+        val mirror = HeldMirror()
+        val turn = turn(mirror = mirror)
+        val sync = launch(Dispatchers.Default) { turn.catchUpMirror() }
+        mirror.awaitStart()
+        assertTrue(locks.isHeld(WorkLockNames.ONEDRIVE_WORK))
+        sync.cancelAndJoin()
+        assertEquals(1, mirror.cancelled.get())
+        assertFalse(locks.isHeld(WorkLockNames.ONEDRIVE_WORK))
+        mirror.letGo()
+        assertTrue(turn.catchUpMirror() is MirrorSyncOutcome.Ran)
+    }
+
+    @Test
+    fun aCancelledRunFreesTheLockAndStillBooksTheNextWake() = runBlocking {
+        rig.tokens.write("R")
+        val mirror = HeldMirror()
+        val booked = ArrayList<Duration?>()
+        val turn = turn(mirror = mirror, booker = WakeBooker { synchronized(booked) { booked.add(it) } })
+        val run = launch(Dispatchers.Default) { turn.run(force = false) }
+        mirror.awaitStart()
+        run.cancelAndJoin()
+        assertEquals(1, synchronized(booked) { booked.filterNotNull().size })
+        assertFalse(locks.isHeld(WorkLockNames.ONEDRIVE_WORK))
+        assertTrue(destination.uploads.isEmpty())
+        assertEquals(AutoBackupOutcome.Done, turn.run(force = true))
+    }
+
+    @Test
+    fun aStartingRestoreStopsTheRunningSync() = runBlocking {
+        rig.tokens.write("R")
+        val mirror = HeldMirror()
+        val turn = turn(mirror = mirror)
+        val sync = async(Dispatchers.Default) { turn.syncMirrorNow() }
+        mirror.awaitStart()
+        val hold = locks.beginRestore(Duration.ofSeconds(10)) { turn.stopRunning() }
+        assertEquals(MirrorSyncOutcome.RestoreBusy, withTimeout(10_000) { sync.await() })
+        assertEquals(1, mirror.cancelled.get())
+        hold.release()
+        assertFalse(locks.isHeld(WorkLockNames.ONEDRIVE_WORK))
+    }
+
+    @Test
+    fun aStoppedRunEndsAsBusyWithoutUploading() = runBlocking {
+        rig.tokens.write("R")
+        val mirror = HeldMirror()
+        val turn = turn(mirror = mirror)
+        val run = async(Dispatchers.Default) { turn.run(force = false) }
+        mirror.awaitStart()
+        turn.stopRunning()
+        assertEquals(AutoBackupOutcome.Busy, withTimeout(10_000) { run.await() })
+        assertTrue(destination.uploads.isEmpty())
+        assertFalse(locks.isHeld(WorkLockNames.ONEDRIVE_WORK))
+    }
+
+    @Test
+    fun turningOneDriveOffDuringASyncReportsItAsOff() = runBlocking {
+        rig.tokens.write("R")
+        val mirror = HeldMirror()
+        val turn = turn(mirror = mirror)
+        val sync = async(Dispatchers.Default) { turn.catchUpMirror() }
+        mirror.awaitStart()
+        rig.store.remove(SettingKeys.OneDriveOn.name)
+        turn.stopRunning()
+        assertEquals(MirrorSyncOutcome.Off, withTimeout(10_000) { sync.await() })
+        assertFalse(locks.isHeld(WorkLockNames.ONEDRIVE_WORK))
     }
 }

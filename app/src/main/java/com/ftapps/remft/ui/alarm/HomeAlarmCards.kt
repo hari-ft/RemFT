@@ -12,6 +12,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.sp
 import com.ftapps.remft.domain.alarm.AlarmInput
 import com.ftapps.remft.domain.alarm.AlarmPlanner
+import com.ftapps.remft.domain.alarm.HeldRing
 import com.ftapps.remft.domain.alarm.ReminderProfile
 import com.ftapps.remft.ui.components.GradientCard
 import com.ftapps.remft.ui.components.MarkedCard
@@ -114,8 +115,14 @@ data class UpcomingUrgent(val alarm: AlarmInput, val at: Instant)
 object UrgentLookAhead {
     val Window: Duration = Duration.ofHours(24)
 
-    fun next(feed: List<AlarmInput>, now: Instant, profile: ReminderProfile, window: Duration = Window): UpcomingUrgent? {
-        val times = AlarmPlanner.plannedRingTimes(feed, profile)
+    fun next(
+        feed: List<AlarmInput>,
+        now: Instant,
+        profile: ReminderProfile,
+        window: Duration = Window,
+        held: Map<HeldRing, Instant> = emptyMap(),
+    ): UpcomingUrgent? {
+        val times = AlarmPlanner.plannedRingTimes(feed, profile, held)
         var best: UpcomingUrgent? = null
         for ((alarm, slots) in times) {
             if (!alarm.urgent) continue
@@ -142,7 +149,7 @@ fun HomeAlarmWarnings(modifier: Modifier = Modifier, hiddenTasks: Set<String> = 
     Column(modifier) {
         status?.let { current ->
             val volumeOff = current.alarmVolumeOff == true &&
-                AlarmRinging.urgentRingAhead(feed, env.clock.instant(), ring.profile)
+                AlarmRinging.urgentRingAhead(feed, env.clock.instant(), ring.profile, ring.held)
             current.support.worstProblem(volumeOff)?.let { AlarmProblemBanner(env, it) }
         }
         if (missed.isNotEmpty()) MissedAlarmCard(env, missed)
@@ -159,8 +166,8 @@ fun HomeUrgentAlarm(onOpenTask: (String) -> Unit = {}, hiddenTasks: Set<String> 
             delay(UPCOMING_REFRESH_MS)
         }
     }
-    val upcoming = remember(ring.feed, ring.profile, now, hiddenTasks) {
-        UrgentLookAhead.next(withoutTasks(ring.feed, hiddenTasks), now, ring.profile)
+    val upcoming = remember(ring.feed, ring.profile, ring.held, now, hiddenTasks) {
+        UrgentLookAhead.next(withoutTasks(ring.feed, hiddenTasks), now, ring.profile, held = ring.held)
     }
     if (upcoming != null) UpcomingUrgentCard(env, upcoming, now, onOpenTask)
 }
@@ -200,15 +207,15 @@ fun UrgentAlarmCardContent(title: String, time: String, ringsIn: String, onClick
         onClick = onClick,
         modifier = modifier.fillMaxWidth().padding(vertical = Space.x1).testTag("urgent-alarm-card"),
     ) {
-        Column(Modifier.padding(horizontal = Space.x4, vertical = Space.x3)) {
+        Column(Modifier.padding(horizontal = Space.x4, vertical = Space.x2 + 2.dp)) {
             FlowRow(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalArrangement = Arrangement.spacedBy(Space.x2),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(Modifier.heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.NotificationsNone, contentDescription = null, modifier = Modifier.size(Sizes.iconSmall + 2.dp))
+                Row(Modifier.heightIn(min = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.NotificationsNone, contentDescription = null, modifier = Modifier.size(Sizes.iconSmall))
                     Spacer(Modifier.width(Space.x2))
                     Text(stringResource(R.string.home_urgentAlarm), style = MaterialTheme.typography.titleMedium)
                 }
@@ -218,11 +225,11 @@ fun UrgentAlarmCardContent(title: String, time: String, ringsIn: String, onClick
                     color = if (dark) urgent.container else urgent.onContainer,
                     modifier = Modifier
                         .background(if (dark) urgent.onContainer else Color.White, MarkedShapes.pill)
-                        .padding(horizontal = Space.x3, vertical = Space.x1)
+                        .padding(horizontal = Space.x3, vertical = 3.dp)
                         .testTag("urgent-alarm-rings-in"),
                 )
             }
-            Spacer(Modifier.height(Space.x2))
+            Spacer(Modifier.height(Space.x1 + 2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(title, style = titleStyle, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 Spacer(Modifier.width(Space.x3))

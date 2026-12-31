@@ -1,6 +1,8 @@
 package com.ftapps.remft.domain.notes
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NoteTextTest {
@@ -56,6 +58,32 @@ class NoteTextTest {
         val none = NoteText.splitMarkdownTitle("## Sub\ntext", "file")
         assertEquals("file", none.title)
         assertEquals("## Sub\ntext", none.body)
+    }
+
+    @Test
+    fun anImportWithWindowsLineEndingsAndNoTitleIsStoredWithPlainOnes() {
+        assertEquals(TitledMarkdown("file", "one\ntwo\n"), NoteText.splitMarkdownTitle("one\r\ntwo\r\n", "file"))
+    }
+
+    @Test
+    fun theSizeLimitCountsBytesNotCharacters() {
+        assertEquals(1 + 2 + 3 + 4, NoteText.utf8Bytes("aé漢😀"))
+        assertEquals("aé漢😀".toByteArray().size, NoteText.utf8Bytes("aé漢😀"))
+        val latin = "a".repeat(NoteText.MARKDOWN_MAX_BYTES)
+        assertTrue(NoteText.fits("t", latin))
+        assertFalse(NoteText.fits("t", latin + "a"))
+        val wide = "漢".repeat(NoteText.MARKDOWN_MAX_BYTES / 3)
+        assertTrue(NoteText.fits("t", wide))
+        assertFalse(NoteText.fits("t", wide + "漢"))
+        assertFalse(NoteText.fits("a".repeat(NoteText.TITLE_MAX_BYTES + 1), "x"))
+    }
+
+    @Test
+    fun aNoteThatIsAlreadyTooBigMayBeKeptOrCutButNotGrow() {
+        val stored = "a".repeat(NoteText.MARKDOWN_MAX_BYTES + 100)
+        assertTrue(NoteText.fits("t", stored, "t", stored))
+        assertTrue(NoteText.fits("t", stored.dropLast(1), "t", stored))
+        assertFalse(NoteText.fits("t", stored + "a", "t", stored))
     }
 
     @Test

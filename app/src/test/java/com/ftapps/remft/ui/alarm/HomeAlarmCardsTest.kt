@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.ftapps.remft.data.alarm.ActionResult
 import com.ftapps.remft.data.alarm.PermissionKind
 import com.ftapps.remft.domain.tasks.TaskDraft
 import com.ftapps.remft.testing.FakeHealth
@@ -124,5 +125,20 @@ class HomeAlarmCardsTest {
         t.env.ring.reload()
         assertEquals("Call the plumber", t.env.ring.state.value.ringing?.taskTitle)
         assertEquals(0, t.env.ring.state.value.missed.size)
+    }
+
+    @Test
+    fun theNextAlarmCardShowsTheRealTimeOfARingMovedAwayFromAnAnsweredOne() = runBlocking {
+        val t = open()
+        val both = t.clock.instant().plus(Duration.ofHours(1))
+        t.tasks.repository.create(TaskDraft(title = "Take pills", remindAt = both, isUrgent = true))
+        t.tasks.repository.create(TaskDraft(title = "Call the plumber", remindAt = both, isUrgent = true))
+        t.env.scheduler.pass()
+        val first = t.env.pending.read().values.minBy { it.fireAtMillis }
+        t.clock.now = both.plusSeconds(10)
+        assertEquals(ActionResult.APPLIED, t.env.actions.handle(first.id, "acknowledge", first.payload))
+        t.env.ring.reload()
+        show(t)
+        waitFor { count(hasText("Rings in 15 min")) == 1 }
     }
 }

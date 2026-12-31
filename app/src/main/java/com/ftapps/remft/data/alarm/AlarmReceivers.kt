@@ -29,7 +29,7 @@ class AlarmFireReceiver : BroadcastReceiver() {
                     runCatching { gateway.show(notification) }
                 }
                 withTimeoutOrNull(RECEIVER_BUDGET_MS) {
-                    runCatching { env.pending.remove(notification.id) }
+                    runCatching { env.pending.markFired(listOf(BookedAlarm.of(notification))) }
                     val failure = shown.exceptionOrNull()
                     env.log.record(
                         if (failure == null) AlarmLogEvent.DELIVERED else AlarmLogEvent.DEGRADED,

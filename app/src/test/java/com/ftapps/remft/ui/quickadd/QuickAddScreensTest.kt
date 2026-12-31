@@ -24,6 +24,7 @@ import com.ftapps.remft.ui.theme.RemftTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -82,6 +83,17 @@ class QuickAddScreensTest {
     }
 
     @Test
+    fun aTypedRepeatRingsOnlyAtItsOwnTime() {
+        show()
+        compose.onNodeWithTag("home-quick-add").performTextInput("water plants every day 11am")
+        waitFor { compose.onAllNodesWithTagCount("home-quick-add-token-repeat") == 1 }
+        compose.onNodeWithTag("home-quick-add").performImeAction()
+        waitFor { tasks.query("SELECT id FROM tasks").size > 1 }
+        val rows = tasks.query("SELECT due_at, remind_at FROM tasks")
+        assertTrue(rows.all { it["due_at"] != null && it["remind_at"] == it["due_at"] })
+    }
+
+    @Test
     fun repeatShowsARepeatChip() {
         show()
         compose.onNodeWithTag("home-quick-add").performTextInput("water plants every monday")
@@ -134,6 +146,36 @@ class QuickAddScreensTest {
         val row = onlyTask()
         assertEquals("2026-11-24T05:30:00.000Z", row["due_at"])
         assertEquals("2026-11-24T04:30:00.000Z", row["remind_at"])
+    }
+
+    @Test
+    fun aTypedTimeGoesOnTheSelectedDay() {
+        tasks.environment.homeRequests.post(HomeRequest.SelectDay(LocalDate.of(2026, 11, 24)))
+        show()
+        waitFor { compose.onAllNodesWithTextCount("Add for 24/11/2026") == 1 }
+        compose.onNodeWithTag("home-quick-add").performTextInput("Buy bread 5pm")
+        waitFor { compose.onAllNodesWithTagCount("home-quick-add-token-due") == 1 }
+        compose.onNodeWithTag("home-quick-add-token-due").assertTextContains("24 Nov", substring = true)
+        compose.onNodeWithTag("home-quick-add").performImeAction()
+        val row = onlyTask()
+        assertEquals("Buy bread", row["title"])
+        assertEquals("2026-11-24T11:30:00.000Z", row["due_at"])
+        assertEquals(0, compose.onAllNodesWithTagCount("quick-add-deadline-dialog"))
+    }
+
+    @Test
+    fun aRepeatUntilADateShowsItsEndAndStopsThere() {
+        show()
+        compose.onNodeWithTag("home-quick-add").performTextInput("take medicine every day 9am until 25 nov")
+        waitFor { compose.onAllNodesWithTagCount("home-quick-add-token-repeat") == 1 }
+        compose.onNodeWithTag("home-quick-add-token-repeat").assertTextContains("until 25/11/2026", substring = true)
+        compose.onNodeWithTag("home-quick-add-token-repeat").assertTextContains("first 21 Nov", substring = true)
+        assertEquals(0, compose.onAllNodesWithTagCount("home-quick-add-token-due"))
+        compose.onNodeWithTag("home-quick-add").performImeAction()
+        waitFor { tasks.query("SELECT id FROM tasks").size > 1 }
+        val rows = tasks.query("SELECT title, due_at FROM tasks ORDER BY due_at")
+        assertEquals((21..25).map { "2026-11-${it}T03:30:00.000Z" }, rows.map { it["due_at"] })
+        assertTrue(rows.all { it["title"] == "take medicine" })
     }
 
     @Test

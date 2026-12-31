@@ -7,6 +7,7 @@ import com.ftapps.remft.data.db.DatabaseHolder
 import com.ftapps.remft.data.mirror.FileMirror
 import com.ftapps.remft.data.mirror.MirrorDownloads
 import com.ftapps.remft.data.mirror.SupportMirrorSql
+import com.ftapps.remft.data.onedrive.AccountCheckedMirror
 import com.ftapps.remft.data.onedrive.AppAuthSignIn
 import com.ftapps.remft.data.onedrive.AutoBackupBuilder
 import com.ftapps.remft.data.onedrive.AutoBackupRunner
@@ -15,6 +16,8 @@ import com.ftapps.remft.data.onedrive.BackupWake
 import com.ftapps.remft.data.onedrive.CloudBackups
 import com.ftapps.remft.data.onedrive.GraphClient
 import com.ftapps.remft.data.onedrive.KeystoreTokenCipher
+import com.ftapps.remft.data.onedrive.MirrorSyncNow
+import com.ftapps.remft.data.onedrive.OneDriveAccountCheck
 import com.ftapps.remft.data.onedrive.OneDriveAuth
 import com.ftapps.remft.data.onedrive.OneDriveBackups
 import com.ftapps.remft.data.onedrive.OneDriveRestoredFiles
@@ -74,12 +77,17 @@ object OneDriveModule {
     @Singleton
     fun fileMirror(holder: DatabaseHolder, graph: GraphClient, paths: BackupPaths, store: SettingsStore, locks: WorkLocks): FileMirror =
         FileMirror(
-            SupportMirrorSql { holder.db.openHelper.writableDatabase },
+            SupportMirrorSql(changed = { holder.db.invalidationTracker.refreshAsync() }) { holder.db.openHelper.writableDatabase },
             graph,
             paths.filesDir,
             store,
             stopRequested = { locks.isHeld(WorkLockNames.RESTORE) },
         )
+
+    @Provides
+    @Singleton
+    fun accountCheck(store: SettingsStore, graph: GraphClient, mirror: FileMirror): OneDriveAccountCheck =
+        OneDriveAccountCheck(store, accountName = { graph.accountName() }, adopt = { mirror.adoptAccount(it, previous = null) })
 
     @Provides
     @Singleton
@@ -97,33 +105,37 @@ object OneDriveModule {
         store: SettingsStore,
         auth: OneDriveAuth,
         graph: GraphClient,
-        mirror: FileMirror,
+        fileMirror: FileMirror,
+        account: OneDriveAccountCheck,
         backup: BackupService,
         paths: BackupPaths,
         wake: BackupWake,
         locks: WorkLocks,
         holder: DatabaseHolder,
-    ): AutoBackupTurn = AutoBackupTurn(
-        store = store,
-        auth = auth,
-        mirror = mirror,
-        runner = { deadline ->
-            AutoBackupRunner(
-                store = store,
-                destination = graph,
-                builder = AutoBackupBuilder { out, now, listOnly -> backup.buildTo(out, now, listOnly) },
-                scratch = AutoBackupTurn.scratch(paths.cacheDir),
-                mirror = mirror,
-                dataSize = { backup.dataSize() },
-                onSuccess = { backup.recordShared(it) },
-                catchUpDeadline = deadline,
-                stopRequested = { locks.isHeld(WorkLockNames.RESTORE) },
-            )
-        },
-        wake = wake,
-        locks = { locks },
-        restoring = { holder.isRestoring },
-    )
+    ): AutoBackupTurn {
+        val mirror = AccountCheckedMirror(account, fileMirror)
+        return AutoBackupTurn(
+            store = store,
+            auth = auth,
+            mirror = mirror,
+            runner = { deadline ->
+                AutoBackupRunner(
+                    store = store,
+                    destination = graph,
+                    builder = AutoBackupBuilder { out, now, listOnly -> backup.buildTo(out, now, listOnly) },
+                    scratch = AutoBackupTurn.scratch(paths.cacheDir),
+                    mirror = mirror,
+                    dataSize = { backup.dataSize() },
+                    onSuccess = { backup.recordShared(it) },
+                    catchUpDeadline = deadline,
+                    stopRequested = { locks.isHeld(WorkLockNames.RESTORE) },
+                )
+            },
+            wake = wake,
+            locks = { locks },
+            restoring = { holder.isRestoring },
+        )
+    }
 
     @Provides
     @Singleton
@@ -146,4 +158,23 @@ object OneDriveModule {
         locks: WorkLocks,
         paths: BackupPaths,
     ): OneDriveTriggers = OneDriveTriggers(store, auth, turn, downloads, holder, { locks }, paths.cacheDir)
+
+    @Provides
+    @Singleton
+    fun syncNow(
+        store: SettingsStore,
+        auth: OneDriveAuth,
+        turn: AutoBackupTurn,
+        mirror: FileMirror,
+        downloads: MirrorDownloads,
+        triggers: OneDriveTriggers,
+    ): MirrorSyncNow = MirrorSyncNow(
+        store = store,
+        auth = auth,
+        turn = turn,
+        mirror = mirror,
+        downloads = downloads,
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        continueLater = { triggers.mirrorSoon() },
+    )
 }

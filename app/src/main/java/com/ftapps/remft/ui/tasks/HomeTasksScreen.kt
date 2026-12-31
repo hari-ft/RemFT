@@ -47,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import com.ftapps.remft.ui.files.LocalFilesEnvironment
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -89,7 +90,6 @@ import com.ftapps.remft.ui.components.PriorityChip
 import com.ftapps.remft.ui.components.RemftIconButton
 import com.ftapps.remft.ui.components.RemftListRow
 import com.ftapps.remft.ui.components.RepeatChip
-import com.ftapps.remft.ui.components.RoundIconButton
 import com.ftapps.remft.ui.components.SquareFab
 import com.ftapps.remft.ui.empty.EmptyIllustration
 import com.ftapps.remft.ui.empty.IllustratedEmptyState
@@ -159,6 +159,7 @@ fun HomeTasksScreen(bottomPadding: Dp, onOpenSettings: () -> Unit, onOpenTask: (
             val message = deletedText.fill("title" to task.title)
             deleter.request(task, message, deleteThis = { vm.delete(task, message) })
         },
+        attached = rememberAttachedTaskIds(),
     )
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val imeInset = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
@@ -225,7 +226,7 @@ fun HomeTasksScreen(bottomPadding: Dp, onOpenSettings: () -> Unit, onOpenTask: (
                     }
                     if (searchOpen) {
                         item(key = "home-search-field") {
-                            SearchField(searchQuery, { searchQuery = it }, stringResource(R.string.home_searchHint), "home-search")
+                            SearchField(searchQuery, { searchQuery = it }, stringResource(R.string.home_searchHint), "home-search", voiceTag = "voice-home-search")
                         }
                     }
                     item(key = "home-quick-add") {
@@ -313,6 +314,7 @@ class RowActions(
     val onToggle: (Task) -> Unit,
     val onOpen: (Task) -> Unit,
     val onDelete: (Task) -> Unit,
+    val attached: Set<String> = emptySet(),
 )
 
 private fun homeDateLines(today: LocalDate, format: DateFormatId): List<String> {
@@ -457,8 +459,16 @@ private fun LazyListScope.homeGroup(group: HomeGroup, format: DateFormatId, zone
             dimmed = group.dimmed,
             highlighted = group.bucket == HomeBucket.SelectedDay,
             position = groupPosition(index, group.tasks.size),
+            hasAttachments = task.id in actions.attached,
         )
     }
+}
+
+@Composable
+fun rememberAttachedTaskIds(): Set<String> {
+    val files = LocalFilesEnvironment.current ?: return emptySet()
+    val ids by remember(files) { files.files.watchAttachedTaskIds() }.collectAsStateWithLifecycle(emptySet())
+    return ids
 }
 
 fun bucketLabel(bucket: HomeBucket): Int = when (bucket) {
@@ -489,7 +499,7 @@ private fun HomePreviewContent() {
     Box(Modifier.fillMaxSize().background(RemftTheme.tonal.level0)) {
         Column {
             NameMarkTopBar {
-                RoundIconButton(Icons.Outlined.Search, "Search", onClick = {})
+                RemftIconButton(Icons.Outlined.Search, "Search", onClick = {}, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Column(Modifier.padding(horizontal = Space.x4)) {
                 HomeHeader(listOf("Sunday, 22 Nov", "Sun, 22 Nov", "22 Nov"), "4 things today")

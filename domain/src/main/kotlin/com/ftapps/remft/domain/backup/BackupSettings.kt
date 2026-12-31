@@ -16,6 +16,7 @@ object BackupSettings {
         "remft_bin_enabled",
         "remft_bin_auto_delete",
         "remft_bin_days",
+        "remft_onedrive_deleted",
         "remft_auto_backup_schedule",
         "remft_auto_backup_keep_days",
         "remft_home_calendar_visible",
@@ -25,6 +26,9 @@ object BackupSettings {
         "remft_files_sort",
         "remft_notes_view_mode",
         "remft_onboarding_seen_v1",
+        "remft_voice_buttons",
+        "remft_voice_language",
+        "remft_voice_prefer_offline",
     )
 
     val pendingKey: String = SettingKeys.RestorePendingSettings.name

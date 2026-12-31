@@ -15,6 +15,8 @@ import com.ftapps.remft.domain.backup.auto.BackupDataSize
 import com.ftapps.remft.domain.backup.auto.DestinationStatus
 import com.ftapps.remft.domain.backup.auto.StoredBackup
 import com.ftapps.remft.domain.settings.SettingKeys
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -89,6 +91,19 @@ class AutoBackupRunnerTest {
         assertTrue(destination.deleted.isEmpty())
         assertTrue(File(rig.root, "auto-backup").listFiles().orEmpty().isEmpty())
         assertNull(rig.store.get(SettingKeys.AutoBackupLastOk.name))
+    }
+
+    @Test
+    fun aRunCancelledRightAfterTheUploadStillRecordsTheBackup() = runBlocking {
+        val run = launch(start = CoroutineStart.LAZY) { runner().run(force = true) }
+        destination.onUploaded = { run.cancel() }
+        run.join()
+        assertTrue(run.isCancelled)
+        assertEquals(1, destination.uploads.size)
+        assertEquals(UtcText.format(rig.now), rig.store.get(SettingKeys.AutoBackupLastOk.name))
+        assertEquals(true, DestinationStatus.parse(rig.store.get(DestinationStatus.key("onedrive")))?.ok)
+        assertEquals(listOf(rig.now), successes)
+        assertTrue(File(rig.root, "auto-backup").listFiles().orEmpty().isEmpty())
     }
 
     @Test
@@ -203,6 +218,7 @@ class FakeDestination : BackupDestination {
     val files = ArrayList<StoredBackup>()
     val deleted = ArrayList<StoredBackup>()
     var failWith: Exception? = null
+    var onUploaded: () -> Unit = {}
 
     override val id: String = "onedrive"
 
@@ -211,6 +227,7 @@ class FakeDestination : BackupDestination {
         check(zip.isFile)
         uploads.add(name)
         files.add(StoredBackup("new-$name", name, zip.length()))
+        onUploaded()
     }
 
     override suspend fun list(): List<StoredBackup> = files.toList()
@@ -227,7 +244,7 @@ class FakeBackupMirror : BackupMirror {
     var plan: Map<String, MirrorRef> = emptyMap()
     var planError: Exception? = null
 
-    override suspend fun catchUp(deadline: Instant?): MirrorCatchUp {
+    override suspend fun catchUp(deadline: Instant?, force: Boolean): MirrorCatchUp {
         catchUps++
         return MirrorCatchUp()
     }

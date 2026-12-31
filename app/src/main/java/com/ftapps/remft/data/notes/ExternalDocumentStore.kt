@@ -11,17 +11,24 @@ import com.ftapps.remft.data.prefs.SettingsStore
 import com.ftapps.remft.domain.notes.ExternalDecoded
 import com.ftapps.remft.domain.notes.ExternalDocHandle
 import com.ftapps.remft.domain.notes.ExternalDocuments
+import com.ftapps.remft.domain.notes.ExternalDraft
 import com.ftapps.remft.domain.notes.ExternalEncoding
+import com.ftapps.remft.domain.notes.LineEndings
 import com.ftapps.remft.domain.notes.NoteText
 import com.ftapps.remft.domain.settings.SettingKeys
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.FileNotFoundException
 
 data class ImportedMarkdown(val name: String, val markdown: String)
@@ -38,6 +45,8 @@ data class ExternalSession(
     val encoding: ExternalEncoding,
     val sha256: String,
     val writable: Boolean,
+    val endings: LineEndings = LineEndings(),
+    val unsaved: String? = null,
 )
 
 enum class ExternalOpenRefusal { Gone, Denied, TooLarge, LostAccess }
@@ -58,6 +67,11 @@ class TooLargeException(val size: Long) : Exception()
 
 class ExternalDocumentStore(private val context: Context, private val settings: SettingsStore) {
     private val resolver get() = context.contentResolver
+    private val draftsDir by lazy { File(context.noBackupFilesDir, DRAFTS_FOLDER) }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val draftWork = Dispatchers.IO.limitedParallelism(1)
+    private val draftScope = CoroutineScope(SupervisorJob() + draftWork)
     private val mutableSession = MutableStateFlow<ExternalSession?>(null)
     val session: StateFlow<ExternalSession?> = mutableSession.asStateFlow()
     private val mutableImport = MutableStateFlow<ImportedMarkdown?>(null)
@@ -71,6 +85,41 @@ class ExternalDocumentStore(private val context: Context, private val settings: 
 
     fun closeSession() {
         mutableSession.value = null
+    }
+
+    private fun draftFile(token: String): File = File(draftsDir, "${ExternalDocuments.sha256(token.toByteArray())}.json")
+
+    private fun readDraft(token: String): ExternalDraft? {
+        val file = draftFile(token)
+        if (!file.isFile) return null
+        return runCatching { ExternalDocuments.parseDraft(file.readText()) }
+            .onFailure { AppLogs.warn("notes.draft_unreadable", it) }
+            .getOrNull()
+            ?.takeIf { it.handle.token == token }
+    }
+
+    private fun writeDraft(draft: ExternalDraft) {
+        draftsDir.mkdirs()
+        val file = draftFile(draft.handle.token)
+        val part = File(draftsDir, "${file.name}.part")
+        part.writeText(ExternalDocuments.encodeDraft(draft))
+        if (part.renameTo(file)) return
+        file.delete()
+        if (!part.renameTo(file)) error("rename failed")
+    }
+
+    fun keepDraft(token: String, text: String) {
+        val current = mutableSession.value?.takeIf { it.handle.token == token } ?: return
+        draftScope.launch {
+            runCatching {
+                val original = current.endings.restore(current.markdown, current.markdown)
+                writeDraft(ExternalDraft(current.handle, current.encoding, current.sha256, original, text))
+            }.onFailure { AppLogs.warn("notes.draft_failed", it) }
+        }
+    }
+
+    fun dropDraft(token: String) {
+        draftScope.launch { draftFile(token).delete() }
     }
 
     private fun displayName(uri: Uri): String {
@@ -153,20 +202,41 @@ class ExternalDocumentStore(private val context: Context, private val settings: 
 
     suspend fun open(uri: Uri, fresh: Boolean): ExternalOpenResult = withContext(Dispatchers.IO) {
         val writeGranted = if (fresh) persist(uri) else hasWriteGrant(uri)
+        val draft = withContext(draftWork) { readDraft(uri.toString()) }
+        if (draft != null) opened(sessionFrom(draft, uri, writeGranted)) else openFile(uri, fresh, writeGranted)
+    }
+
+    private fun sessionFrom(draft: ExternalDraft, uri: Uri, writeGranted: Boolean) = ExternalSession(
+        handle = draft.handle,
+        markdown = LineEndings.normalised(draft.original),
+        encoding = draft.encoding,
+        sha256 = draft.sha256,
+        writable = writeGranted && providerAllowsWrite(uri) && draft.encoding != ExternalEncoding.NotText,
+        endings = LineEndings.of(draft.original),
+        unsaved = draft.text,
+    )
+
+    private suspend fun opened(session: ExternalSession): ExternalOpenResult {
+        remember(session.handle)
+        mutableSession.value = session
+        return ExternalOpenResult.Opened(session)
+    }
+
+    private suspend fun openFile(uri: Uri, fresh: Boolean, writeGranted: Boolean): ExternalOpenResult {
         val bytes = try {
-            readBytes(uri, NoteText.MARKDOWN_MAX_BYTES)
+            readBytes(uri, ExternalDocuments.MAX_BYTES)
         } catch (e: TooLargeException) {
             AppLogs.warn("notes.external_open_refused", fields = mapOf("reason" to "too_large", "bytes" to e.size))
-            return@withContext ExternalOpenResult.Refused(ExternalOpenRefusal.TooLarge)
+            return ExternalOpenResult.Refused(ExternalOpenRefusal.TooLarge)
         } catch (e: SecurityException) {
             AppLogs.warn("notes.external_open_refused", e, mapOf("reason" to if (fresh) "denied" else "lost_access"))
-            return@withContext ExternalOpenResult.Refused(if (fresh) ExternalOpenRefusal.Denied else ExternalOpenRefusal.LostAccess)
+            return ExternalOpenResult.Refused(if (fresh) ExternalOpenRefusal.Denied else ExternalOpenRefusal.LostAccess)
         } catch (e: FileNotFoundException) {
             AppLogs.warn("notes.external_open_refused", e, mapOf("reason" to "gone"))
-            return@withContext ExternalOpenResult.Refused(ExternalOpenRefusal.Gone)
+            return ExternalOpenResult.Refused(ExternalOpenRefusal.Gone)
         } catch (e: Exception) {
             AppLogs.warn("notes.external_open_failed", e)
-            return@withContext ExternalOpenResult.Refused(ExternalOpenRefusal.Denied)
+            return ExternalOpenResult.Refused(ExternalOpenRefusal.Denied)
         }
         val decoded: ExternalDecoded = ExternalDocuments.decode(bytes)
         val handle = ExternalDocHandle(uri.toString(), ExternalDocuments.KIND_ANDROID_URI, displayName(uri))
@@ -176,10 +246,9 @@ class ExternalDocumentStore(private val context: Context, private val settings: 
             encoding = decoded.encoding,
             sha256 = ExternalDocuments.sha256(bytes),
             writable = writeGranted && providerAllowsWrite(uri) && decoded.encoding != ExternalEncoding.NotText,
+            endings = decoded.endings,
         )
-        remember(handle)
-        mutableSession.value = session
-        ExternalOpenResult.Opened(session)
+        return opened(session)
     }
 
     suspend fun reopen(handle: ExternalDocHandle): ExternalOpenResult {
@@ -194,10 +263,16 @@ class ExternalDocumentStore(private val context: Context, private val settings: 
         val uri = current.handle.token.toUri()
         try {
             if (!force && onDiskSha256(uri) != current.sha256) return@withContext ExternalSaveOutcome.Conflict
-            val bytes = ExternalDocuments.encode(markdown, current.encoding)
+            val raw = current.endings.restore(markdown, current.markdown)
+            val bytes = ExternalDocuments.encode(raw, current.encoding)
             val stream = resolver.openOutputStream(uri, "wt") ?: return@withContext ExternalSaveOutcome.Failed
             stream.use { it.write(bytes) }
-            val saved = current.copy(markdown = markdown, sha256 = ExternalDocuments.sha256(bytes))
+            val saved = current.copy(
+                markdown = LineEndings.normalised(raw),
+                sha256 = ExternalDocuments.sha256(bytes),
+                endings = LineEndings.of(raw),
+                unsaved = null,
+            )
             mutableSession.value = saved
             ExternalSaveOutcome.Saved(saved)
         } catch (e: SecurityException) {
@@ -214,13 +289,18 @@ class ExternalDocumentStore(private val context: Context, private val settings: 
 
     suspend fun reload(): ExternalOpenResult? {
         val current = mutableSession.value ?: return null
-        return open(current.handle.token.toUri(), fresh = false)
+        val uri = current.handle.token.toUri()
+        val result = withContext(Dispatchers.IO) { openFile(uri, fresh = false, writeGranted = hasWriteGrant(uri)) }
+        if (result is ExternalOpenResult.Opened) dropDraft(current.handle.token)
+        return result
     }
 
     suspend fun saveCopy(target: Uri, markdown: String): Boolean = withContext(Dispatchers.IO) {
-        val encoding = mutableSession.value?.encoding ?: ExternalEncoding.Utf8
+        val current = mutableSession.value
+        val raw = current?.endings?.restore(markdown, current.markdown) ?: markdown
+        val encoding = current?.encoding ?: ExternalEncoding.Utf8
         runCatching {
-            resolver.openOutputStream(target, "wt")?.use { it.write(ExternalDocuments.encode(markdown, encoding)) } != null
+            resolver.openOutputStream(target, "wt")?.use { it.write(ExternalDocuments.encode(raw, encoding)) } != null
         }.onFailure { AppLogs.warn("notes.save_copy_failed", it) }.getOrDefault(false)
     }
 
@@ -232,5 +312,9 @@ class ExternalDocumentStore(private val context: Context, private val settings: 
     suspend fun forget(token: String) {
         val current = ExternalDocuments.parseRecents(settings.get(SettingKeys.ExternalRecents.name))
         settings.set(SettingKeys.ExternalRecents.name, ExternalDocuments.encodeRecents(ExternalDocuments.drop(current, token)))
+    }
+
+    companion object {
+        const val DRAFTS_FOLDER = "external-drafts"
     }
 }

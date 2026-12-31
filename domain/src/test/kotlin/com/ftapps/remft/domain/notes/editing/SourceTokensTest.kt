@@ -85,4 +85,23 @@ class SourceTokensTest {
         val inside = tokens.first { it.start == caret }
         assertEquals(MdTokenKind.CodeBlock, inside.kind)
     }
+
+    @Test
+    fun everyInlineStyleGetsItsOwnKind() {
+        val expected = mapOf(
+            "![pic](a.png)" to (MdTokenKind.Link to "pic"),
+            "[site](b.com)" to (MdTokenKind.Link to "site"),
+            "`code`" to (MdTokenKind.Code to "code"),
+            "**bold**" to (MdTokenKind.Bold to "bold"),
+            "__bold__" to (MdTokenKind.Bold to "bold"),
+            "~~gone~~" to (MdTokenKind.Strike to "gone"),
+            "==note==" to (MdTokenKind.Mark to "note"),
+            "*lean*" to (MdTokenKind.Italic to "lean"),
+            "_lean_" to (MdTokenKind.Italic to "lean"),
+        )
+        for ((text, styled) in expected) {
+            val token = SourceTokens.scan(text).single { it.kind != MdTokenKind.Marker }
+            assertEquals(text, styled, token.kind to text.substring(token.start, token.end))
+        }
+    }
 }

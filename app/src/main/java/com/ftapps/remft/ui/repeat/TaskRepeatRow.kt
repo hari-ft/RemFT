@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,15 +34,11 @@ import com.ftapps.remft.R
 import com.ftapps.remft.data.alarm.AppLogs
 import com.ftapps.remft.data.repeat.SeriesRepository
 import com.ftapps.remft.data.tasks.TasksRepository
-import com.ftapps.remft.domain.repeat.RepeatEditor
-import com.ftapps.remft.domain.repeat.RepeatRule
 import com.ftapps.remft.domain.repeat.SeriesRecord
 import com.ftapps.remft.domain.repeat.SeriesTooDenseException
-import com.ftapps.remft.domain.repeat.WallClock
 import com.ftapps.remft.domain.tasks.Change
 import com.ftapps.remft.domain.tasks.DefaultTime
 import com.ftapps.remft.domain.tasks.Task
-import com.ftapps.remft.domain.tasks.TaskDefaults
 import com.ftapps.remft.domain.tasks.TaskPatch
 import com.ftapps.remft.ui.components.MarkedCard
 import com.ftapps.remft.ui.components.PreviewSurface
@@ -49,14 +46,20 @@ import com.ftapps.remft.ui.components.RemftTextButton
 import com.ftapps.remft.ui.tasks.LocalTasksEnvironment
 import com.ftapps.remft.ui.tasks.rememberDateFormat
 import com.ftapps.remft.ui.tasks.successSwitchColors
+import com.ftapps.remft.ui.tasks.toInstant
+import com.ftapps.remft.ui.tasks.toLocal
 import com.ftapps.remft.ui.theme.MarkedShapes
 import com.ftapps.remft.ui.theme.RemftTheme
+import com.ftapps.remft.ui.theme.Sizes
 import com.ftapps.remft.ui.theme.Space
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
-import java.time.LocalDate
+import kotlinx.coroutines.withContext
+import java.time.Duration
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
@@ -67,29 +70,29 @@ object TaskRepeatActions {
         return at?.let { LocalDateTime.ofInstant(it, zone) } ?: DefaultTime.repeatStart(now)
     }
 
-    suspend fun start(repository: TasksRepository, series: SeriesRepository, task: Task, rule: RepeatRule): String? {
+    suspend fun start(repository: TasksRepository, series: SeriesRepository, task: Task, choice: RepeatChoice): String? {
         val zone = repository.zone
         val now = LocalDateTime.ofInstant(repository.now(), zone)
-        var anchor = anchorFor(task, now, zone)
-        if (task.dueAt == null && task.remindAt == null) {
-            val first = RepeatEditor.firstRepeatDue(rule, anchor)
-            if (first != null) {
-                anchor = first
-                repository.update(
-                    task.id,
-                    TaskPatch(
-                        dueAt = Change(first.atZone(zone).toInstant()),
-                        remindAt = Change(TaskDefaults.autoReminderFor(first, now)?.atZone(zone)?.toInstant()),
-                    ),
-                )
-            }
+        val timing = RepeatTiming.of(task, now, zone)
+        val planned = if (timing.day == null) timing.firstDue(choice.rule, choice.time, now) else timing.startAt(choice.time, now)
+        val dueAt = task.dueAt?.takeIf { it.toLocal(zone).truncatedTo(ChronoUnit.MINUTES) == planned } ?: planned.toInstant(zone)
+        val sameReminder = dueAt == task.dueAt && choice.remindMinutesBefore == timing.remindMinutesBefore
+        val remindAt = if (sameReminder) task.remindAt else choice.remindMinutesBefore?.let { dueAt.minus(Duration.ofMinutes(it.toLong())) }
+        if (dueAt != task.dueAt || remindAt != task.remindAt) {
+            repository.update(task.id, TaskPatch(dueAt = Change(dueAt), remindAt = Change(remindAt)))
         }
-        return series.start(task.id, rule, anchor.atZone(zone).toInstant())
+        return series.start(task.id, choice.rule, dueAt)
+    }
+
+    suspend fun change(series: SeriesRepository, record: SeriesRecord, task: Task, choice: RepeatChoice): String? {
+        val change = RepeatTiming.of(record).changeFrom(record.rule, choice) ?: return task.id
+        series.updateSchedule(record.id, change.rule, change.time, change.remindMinutesBefore)
+        return series.occurrenceInPlaceOf(record.id, task.id, task.occurrenceDate)
     }
 }
 
 @Composable
-fun TaskRepeatRow(task: Task, modifier: Modifier = Modifier) {
+fun TaskRepeatRow(task: Task, follow: (suspend () -> String?) -> Unit, modifier: Modifier = Modifier) {
     val env = LocalTasksEnvironment.current
     val series = env.series ?: return
     val repository = env.repository
@@ -102,8 +105,8 @@ fun TaskRepeatRow(task: Task, modifier: Modifier = Modifier) {
     val flow = remember(seriesId) { seriesId?.let { series.watch(it) } ?: flowOf(null) }
     val record: SeriesRecord? by flow.collectAsStateWithLifecycle(null)
     val rule = record?.let { runCatching { it.rule }.getOrNull() }
-    var editing by remember { mutableStateOf(false) }
-    var stopping by remember { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var stopping by rememberSaveable { mutableStateOf(false) }
     val tooDense = stringResource(R.string.repeat_tooDense)
     val failed = stringResource(R.string.repeat_couldNotSave)
     val report: (Throwable) -> Unit = { error ->
@@ -122,17 +125,14 @@ fun TaskRepeatRow(task: Task, modifier: Modifier = Modifier) {
         changeTag = "repeat-change",
         modifier = modifier.testTag("repeat-row"),
     )
-    if (editing) {
-        val now = LocalDateTime.ofInstant(repository.now(), zone)
-        val today = now.toLocalDate()
-        val current = record
-        val anchor: LocalDate = current?.let { WallClock.wallClock(it.anchorAt, it.timezone).toLocalDate() }
-            ?: TaskRepeatActions.anchorFor(task, now, zone).toLocalDate()
+    if (editing && (seriesId == null || current != null)) {
+        val now = remember { LocalDateTime.ofInstant(repository.now(), zone) }
+        val timing = remember { if (current != null) RepeatTiming.of(current) else RepeatTiming.of(task, now, zone) }
         RepeatEditorSheet(
-            anchor = anchor,
+            timing = timing,
             initial = rule,
             format = format,
-            today = today,
+            now = now,
             previewFrom = if (current != null) TaskRepeatActions.anchorFor(task, now, zone).toLocalDate() else null,
             onDismiss = { editing = false },
             onTurnOff = if (current != null) {
@@ -143,16 +143,20 @@ fun TaskRepeatRow(task: Task, modifier: Modifier = Modifier) {
             } else {
                 null
             },
-            onSave = { picked ->
+            onSave = { choice ->
                 editing = false
-                scope.launch {
-                    runCatching {
-                        if (current == null) {
-                            TaskRepeatActions.start(repository, series, task, picked)
-                        } else if (picked != rule) {
-                            series.updateRule(current.id, picked)
-                        }
-                    }.onFailure(report)
+                if (current == null) {
+                    scope.launch {
+                        runCatching {
+                            withContext(NonCancellable) { TaskRepeatActions.start(repository, series, task, choice) }
+                        }.onFailure(report)
+                    }
+                } else {
+                    follow {
+                        runCatching {
+                            withContext(NonCancellable) { TaskRepeatActions.change(series, current, task, choice) }
+                        }.onFailure(report).getOrDefault(task.id)
+                    }
                 }
             },
         )
@@ -192,7 +196,7 @@ fun RepeatSwitchRow(
             headlineContent = { Text(stringResource(R.string.repeat_switchTitle), style = MaterialTheme.typography.titleMedium) },
             supportingContent = { Text(stringResource(R.string.repeat_switchSubtitle), color = scheme.onSurfaceVariant) },
             leadingContent = {
-                Box(Modifier.size(40.dp).testTag("$switchTag-icon"), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(Sizes.avatar + 4.dp).testTag("$switchTag-icon"), contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.Repeat, contentDescription = null, tint = if (on) repeat.color else scheme.onSurfaceVariant)
                 }
             },

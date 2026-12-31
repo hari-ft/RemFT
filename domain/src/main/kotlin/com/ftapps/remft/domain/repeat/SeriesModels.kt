@@ -12,8 +12,9 @@ data class SeriesRecord(
     val createdAt: Instant? = null,
     val updatedAt: Instant? = null,
 ) {
-    val rule: RepeatRule
-        get() = RepeatRule.fromJsonString(ruleJson) ?: throw UnreadableRuleException(id)
+    val readableRule: RepeatRule? get() = RepeatRule.fromJsonString(ruleJson)
+
+    val rule: RepeatRule get() = readableRule ?: throw UnreadableRuleException(id)
 
     val template: SeriesTemplate get() = SeriesTemplate.fromJsonString(templateJson)
 

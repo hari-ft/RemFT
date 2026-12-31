@@ -3,4 +3,67 @@
     <string name="repeat_off">Off</string>
     <string name="repeat_tooDense">This repeat would create too many tasks. Choose a longer interval.</string>
     <string name="repeat_couldNotSave">Couldn’t save the repeat. Try again.</string>
+    <string name="repeat_pattern_season">{rule}, {from} to {to}</string>
+    <string name="repeat_freq_day">Day</string>
+    <string name="repeat_freq_week">Week</string>
+    <string name="repeat_freq_month">Month</string>
+    <string name="repeat_freq_year">Year</string>
+    <plurals name="repeat_unit_day">
+        <item quantity="one">day</item>
+        <item quantity="other">days</item>
+    </plurals>
+    <plurals name="repeat_unit_week">
+        <item quantity="one">week</item>
+        <item quantity="other">weeks</item>
+    </plurals>
+    <plurals name="repeat_unit_month">
+        <item quantity="one">month</item>
+        <item quantity="other">months</item>
+    </plurals>
+    <plurals name="repeat_unit_year">
+        <item quantity="one">year</item>
+        <item quantity="other">years</item>
+    </plurals>
+    <string name="repeat_day_last">Last day</string>
+    <string name="repeat_day_a11y">Day {n}</string>
+    <string name="repeat_ordinal_last">last</string>
+    <string name="repeat_season_off">All year</string>
+    <string name="repeat_season_on">Only between</string>
+    <string name="repeat_season_from">From</string>
+    <string name="repeat_season_to">To</string>
+    <string name="repeat_season_hint">These days apply every year</string>
+    <string name="repeat_season_run">{from} to {to} · {times}</string>
+    <string name="repeat_season_runOneDay">{day} · {times}</string>
+    <plurals name="repeat_season_times">
+        <item quantity="one">%d time</item>
+        <item quantity="other">%d times</item>
+    </plurals>
+    <string name="repeat_ring_at">At this time</string>
+    <string name="repeat_ring_before">{duration} before</string>
+    <string name="repeat_ring_alsoBefore">Also {duration} before</string>
+    <string name="repeat_ring_after">{duration} after</string>
+    <string name="repeat_ring_alsoAfter">Also {duration} after</string>
+    <string name="repeat_when_one">Rings at {time}</string>
+    <string name="repeat_when_two">Rings at {first} and {second}</string>
+    <string name="repeat_when_dayBefore">{time} the day before</string>
+    <string name="repeat_when_daysBefore">{time} {n} days before</string>
+    <string name="repeat_when_dayAfter">{time} the next day</string>
+    <string name="repeat_when_daysAfter">{time} {n} days later</string>
+    <string name="repeat_end_after">After</string>
+    <plurals name="repeat_end_times">
+        <item quantity="one">time</item>
+        <item quantity="other">times</item>
+    </plurals>
+    <string name="repeat_row_on">On</string>
+    <string name="repeat_row_dates">Dates</string>
+    <string name="repeat_row_time">Time</string>
+    <string name="repeat_row_ends">Ends</string>
+    <string name="repeat_row_next">Next one</string>
+    <string name="repeat_next">Next: {dates}</string>
+    <string name="repeat_then">Then: {dates}</string>
+    <string name="repeat_season_range">{from} to {to}</string>
+    <plurals name="repeat_end_afterTimes">
+        <item quantity="one">After %d time</item>
+        <item quantity="other">After %d times</item>
+    </plurals>
 </resources>

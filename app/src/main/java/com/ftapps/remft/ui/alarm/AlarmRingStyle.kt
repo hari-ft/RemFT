@@ -142,7 +142,13 @@ private const val HALO_BEATS = 6
 private const val BREATH_BEATS = 3
 
 @Composable
-fun AlarmPrimaryPill(onClick: () -> Unit, enabled: Boolean, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+fun AlarmPrimaryPill(
+    onClick: () -> Unit,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    minHeight: Dp = 64.dp,
+    content: @Composable RowScope.() -> Unit,
+) {
     val colors = alarmRingColors()
     Button(
         onClick = onClick,
@@ -155,13 +161,20 @@ fun AlarmPrimaryPill(onClick: () -> Unit, enabled: Boolean, modifier: Modifier =
             disabledContentColor = colors.actionContent,
         ),
         contentPadding = PaddingValues(horizontal = Space.x6, vertical = Space.x4),
-        modifier = modifier.heightIn(min = 64.dp),
+        modifier = modifier.heightIn(min = minHeight),
         content = content,
     )
 }
 
 @Composable
-fun AlarmOutlinePill(onClick: () -> Unit, enabled: Boolean, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+fun AlarmOutlinePill(
+    onClick: () -> Unit,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    minHeight: Dp = 56.dp,
+    sidePadding: Dp = Space.x5,
+    content: @Composable RowScope.() -> Unit,
+) {
     val colors = alarmRingColors()
     OutlinedButton(
         onClick = onClick,
@@ -174,8 +187,8 @@ fun AlarmOutlinePill(onClick: () -> Unit, enabled: Boolean, modifier: Modifier =
             disabledContainerColor = colors.pillContainer,
             disabledContentColor = colors.contentSoft,
         ),
-        contentPadding = PaddingValues(horizontal = Space.x5, vertical = Space.x2),
-        modifier = modifier.heightIn(min = 56.dp),
+        contentPadding = PaddingValues(horizontal = sidePadding, vertical = Space.x2),
+        modifier = modifier.heightIn(min = minHeight),
         content = content,
     )
 }

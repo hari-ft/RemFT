@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -27,6 +28,7 @@ import com.ftapps.remft.domain.notes.ExternalDocHandle
 import com.ftapps.remft.ui.tasks.LocalTasksEnvironment
 import com.ftapps.remft.ui.tasks.UndoSnackbarHost
 import com.ftapps.remft.ui.theme.RemftTheme
+import com.ftapps.remft.ui.theme.Sizes
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -36,6 +38,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
 
 @RunWith(AndroidJUnit4::class)
 class NotesScreenTest {
@@ -211,6 +214,58 @@ class NotesScreenTest {
         show(dark = true)
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("notes-grid").fetchSemanticsNodes().isNotEmpty() }
         waitForText("Card")
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h900dp")
+    fun gridCardsKeepTheTitleAboveTheButtons() {
+        val id = runBlocking {
+            env.settings.set("remft_notes_view_mode", "grid")
+            env.repository.create("Holiday packing list", "body")
+        }
+        show()
+        waitForText("Holiday packing list")
+        val card = compose.onNodeWithTag("note-$id").getUnclippedBoundsInRoot()
+        val title = compose.onNodeWithText("Holiday packing list", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        listOf("pin-$id", "note-menu-$id").forEach { button ->
+            assertTrue(compose.onNodeWithTag(button, useUnmergedTree = true).getUnclippedBoundsInRoot().top >= title.bottom)
+        }
+        assertTrue(title.right - title.left > (card.right - card.left) * 0.8f)
+    }
+
+    @Test
+    fun thePinnedFilterWithNothingPinnedExplainsHowToPin() {
+        runBlocking { env.repository.create("Alpha", "x") }
+        show()
+        waitForText("Alpha")
+        compose.onNodeWithTag("filter-pinned").performClick()
+        waitForText("No pinned notes")
+        compose.onAllNodesWithText("No notes here").assertCountEquals(0)
+    }
+
+    @Test
+    fun aSearchWithoutAMatchSaysSoAndCanBeCleared() {
+        runBlocking { env.repository.create("Alpha", "x") }
+        show()
+        waitForText("Alpha")
+        compose.onNodeWithTag("notes-search-open").performClick()
+        compose.onAllNodesWithTag("open-settings").assertCountEquals(0)
+        compose.onAllNodesWithTag("notes-sort").assertCountEquals(0)
+        compose.onNodeWithTag("notes-search").performTextInput("zebra")
+        waitForText("No results")
+        waitForText("Nothing matches “zebra”.")
+        compose.onNodeWithTag("notes-search-clear").performClick()
+        waitForText("Alpha")
+        compose.onNodeWithTag("notes-search").assertIsDisplayed()
+        compose.onAllNodesWithTag("notes-search-clear").assertCountEquals(0)
+    }
+
+    @Test
+    fun theBarHasTheSharedHeight() {
+        show()
+        assertTrue(compose.onNodeWithTag("open-settings").getUnclippedBoundsInRoot().bottom <= Sizes.topBar)
+        compose.onNodeWithTag("notes-search-open").performClick()
+        assertTrue(compose.onNodeWithTag("notes-search-close").getUnclippedBoundsInRoot().bottom <= Sizes.topBar)
     }
 
     @Test

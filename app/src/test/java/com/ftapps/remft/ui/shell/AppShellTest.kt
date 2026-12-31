@@ -72,6 +72,21 @@ class AppShellTest {
     }
 
     @Test
+    fun twoFastTapsOnBackStopAtHome() {
+        compose.setContent { RemftTheme { Shell() } }
+        compose.onNodeWithTag("open-settings").performClick()
+        compose.onNodeWithTag("settings-general").assertIsDisplayed()
+        compose.mainClock.autoAdvance = false
+        repeat(2) {
+            compose.onNodeWithTag("back").performClick()
+            compose.mainClock.advanceTimeBy(50)
+        }
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithTag("screen-home").assertIsDisplayed()
+        compose.onNodeWithTag("nav-home").assertIsSelected()
+    }
+
+    @Test
     fun settingsOpenedFromATabIsNotKeptInThatTabAfterLeavingByALink() {
         var link by mutableStateOf<String?>(null)
         compose.setContent {

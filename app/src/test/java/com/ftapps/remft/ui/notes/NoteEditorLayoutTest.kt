@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -18,6 +19,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.ftapps.remft.ui.notes.editor.NoteEditorScreen
 import com.ftapps.remft.ui.notes.editor.NoteEditorViewModel
 import com.ftapps.remft.ui.theme.RemftTheme
+import com.ftapps.remft.ui.theme.Sizes
+import com.ftapps.remft.ui.theme.Space
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -119,7 +122,29 @@ class NoteEditorLayoutTest {
         assertLabelInFull("Reading")
     }
 
+    @Test
+    fun theHeaderIsAsHighAsOnTheOtherScreens() {
+        show(null, 1f)
+        val back = compose.onNodeWithTag("back").fetchSemanticsNode().boundsInRoot
+        val modes = compose.onNodeWithTag("mode-bar").fetchSemanticsNode().boundsInRoot
+        assertEquals((Sizes.topBar / 2 + Space.x1).value * density, modes.top - back.center.y, 1f)
+    }
+
+    @Test
+    fun findScrollsTheTextToTheMatch() {
+        val id = runBlocking { env.repository.create("Long", (1..300).joinToString("\n") { "line $it" } + "\nneedle") }
+        show(id, 1f)
+        compose.onNodeWithTag("open-find").performClick()
+        compose.waitForIdle()
+        assertTrue(sourceTop() > 0f)
+        compose.onNodeWithTag("find-field").performTextInput("needle")
+        compose.waitUntil(5_000) { sourceTop() < -FAR_DOWN_DP * density }
+    }
+
+    private fun sourceTop(): Float = compose.onNodeWithTag("note-source").fetchSemanticsNode().positionInRoot.y
+
     private companion object {
+        const val FAR_DOWN_DP = 3_000f
         const val TOUCH_TARGET_DP = 48f
         const val ICON_BUTTON_DP = 40f
     }

@@ -35,3 +35,11 @@ fun NavHostController.switchSection(route: Any) {
         restoreState = true
     }
 }
+
+fun NavHostController.showSection(route: Any) {
+    val otherSectionOpen = Section.entries.any { it.route != route && it.route != HomeRoute && isOnStack(it.route) }
+    if (otherSectionOpen || !isOnStack(route)) switchSection(route)
+    popBackStack(route, inclusive = false)
+}
+
+private fun NavHostController.isOnStack(route: Any): Boolean = runCatching { getBackStackEntry(route) }.isSuccess

@@ -88,4 +88,11 @@ class RingIdentityTest {
         )
         assertTrue(other.isEmpty())
     }
+
+    @Test
+    fun aStoredTimeWithMicrosecondsStillMatchesItsOwnRing() {
+        val precise = alarm.copy(remindAt = fireAt.plusNanos(123_456_000))
+        val ring = planner.planNotifications(listOf(precise), now, privacyMode = false).first()
+        assertTrue(AlarmPlanner.isCurrentRing(ring.id, AlarmPlanner.parsePayload(ring.payload)!!, listOf(precise)))
+    }
 }

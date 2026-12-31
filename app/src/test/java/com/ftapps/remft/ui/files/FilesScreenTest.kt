@@ -1,5 +1,6 @@
 package com.ftapps.remft.ui.files
 
+import android.database.sqlite.SQLiteDatabase
 import android.os.Looper
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.BackHandler
@@ -8,26 +9,37 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.SaverScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.ftapps.remft.domain.backup.mirror.MirrorPaths
 import com.ftapps.remft.domain.tasks.TaskDraft
 import com.ftapps.remft.testing.TestFiles
 import com.ftapps.remft.ui.tasks.LocalTasksEnvironment
 import com.ftapps.remft.ui.theme.RemftTheme
+import com.ftapps.remft.ui.theme.Sizes
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -142,6 +154,26 @@ class FilesScreenTest {
         assertEquals(null, rig.environment.requests.requests.value)
     }
 
+    @Test
+    fun aRestoreUnderTheOpenScreenShowsTheRestoredFoldersAndKeepsAFileLinkWaiting() {
+        val file = rig.add("target.txt")
+        showFiles()
+        waitFor { exists("file-row-$file") }
+        rig.holder.detachForRestore()?.close()
+        rig.environment.requests.open(FileLinks.idOf("remft://file/$file"))
+        compose.waitForIdle()
+        assertEquals(file, rig.environment.requests.requests.value)
+
+        SQLiteDatabase.openDatabase(rig.holder.file.path, null, SQLiteDatabase.OPEN_READWRITE).use {
+            it.execSQL("INSERT INTO folders (id, workspace_id, name) VALUES ('RESTORED', '${rig.workspace}', 'Receipts')")
+        }
+        rig.holder.reopenAfterRestore()
+        rig.holder.db
+        waitFor { exists("folder-row-RESTORED") }
+        waitFor { rig.environment.requests.requests.value == null }
+        assertTrue(exists("file-row-$file"))
+    }
+
     private fun top(tag: String): Float = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.top
 
     @Test
@@ -202,7 +234,7 @@ class FilesScreenTest {
     }
 
     @Test
-    fun deletingAFolderNamesTheRealRecycleBinPathAndCountsProperly() {
+    fun deletingAnEmptyFolderNamesTheRealRecycleBinPathAndAFullOneIsBlocked() {
         val empty = runBlocking { rig.files.createFolder("Empty", null) }
         val full = runBlocking { rig.files.createFolder("Full", null) }
         rig.add("one.txt", folderId = full)
@@ -217,7 +249,81 @@ class FilesScreenTest {
         compose.onNodeWithTag("folder-menu-$full").performClick()
         waitFor { exists("folder-action-delete") }
         compose.onNodeWithTag("folder-action-delete").performClick()
-        waitFor { textShown("1 folder and 1 file go to the recycle bin.") }
+        waitFor { textShown("Only folders with no files in them can be deleted. Move or delete its 1 file first.") }
+        assertFalse(exists("folder-delete-confirm"))
+    }
+
+    @Test
+    fun aFolderWithFilesShowsOnlyAnOkAndNothingIsDeleted() {
+        val full = runBlocking { rig.files.createFolder("Taxes", null) }
+        runBlocking { rig.files.createFolder("Old", full) }
+        rig.add("a.txt", folderId = full)
+        rig.add("b.txt", folderId = full)
+        rig.add("c.txt", folderId = full)
+        val before = listOf("folders", "file_rows", "trash_items").map { rig.query("SELECT * FROM $it ORDER BY id") }
+        showFiles()
+        waitFor { exists("folder-row-$full") }
+        compose.onNodeWithTag("folder-menu-$full").performClick()
+        waitFor { exists("folder-action-delete") }
+        compose.onNodeWithTag("folder-action-delete").performClick()
+        waitFor { exists("folder-delete-blocked") }
+        assertTrue(textShown("Can’t delete “Taxes”"))
+        assertTrue(textShown("Only folders with no files in them can be deleted. Move or delete its 3 files first."))
+        assertFalse(exists("folder-delete-confirm"))
+        assertFalse(textShown("Cancel"))
+        compose.onNodeWithTag("folder-delete-blocked-ok").performClick()
+        waitFor { !exists("folder-delete-blocked") }
+        assertEquals(before, listOf("folders", "file_rows", "trash_items").map { rig.query("SELECT * FROM $it ORDER BY id") })
+    }
+
+    @Test
+    fun aFileDeepInASubfolderIsCountedInTheBlockedDialog() {
+        val top = runBlocking { rig.files.createFolder("Archive", null) }
+        val deep = runBlocking { rig.files.createFolder("2025", rig.files.createFolder("Bills", top)) }
+        rig.add("x.txt", folderId = deep)
+        rig.add("y.txt", folderId = top)
+        showFiles()
+        waitFor { exists("folder-row-$top") }
+        compose.onNodeWithTag("folder-menu-$top").performClick()
+        waitFor { exists("folder-action-delete") }
+        compose.onNodeWithTag("folder-action-delete").performClick()
+        waitFor { exists("folder-delete-blocked") }
+        assertTrue(textShown("Only folders with no files in them can be deleted. Move or delete the 2 files in it and its subfolders first."))
+    }
+
+    @Test
+    fun aFolderHoldingOnlyEmptySubfoldersGetsTheNormalConfirmAndDeletes() {
+        val top = runBlocking { rig.files.createFolder("Shell", null) }
+        runBlocking { rig.files.createFolder("Inner", top) }
+        showFiles()
+        waitFor { exists("folder-row-$top") }
+        compose.onNodeWithTag("folder-menu-$top").performClick()
+        waitFor { exists("folder-action-delete") }
+        compose.onNodeWithTag("folder-action-delete").performClick()
+        waitFor { exists("folder-delete-confirm") }
+        assertFalse(exists("folder-delete-blocked"))
+        compose.onNodeWithTag("folder-delete-confirm").performClick()
+        waitFor { rig.query("SELECT id FROM folders").isEmpty() }
+        assertEquals(1, rig.query("SELECT id FROM trash_items").size)
+    }
+
+    @Test
+    fun aFolderThatFillsUpBeforeTheConfirmIsRefusedWithARuleMessage() {
+        val folder = runBlocking { rig.files.createFolder("Receipts", null) }
+        val entity = runBlocking { rig.holder.db.filesDao().folder(folder)!! }
+        val ui = FileUiState()
+        val messages = ArrayList<String>()
+        var deleted = false
+        ui.dialog = FileDialog.DeleteFolder(entity, toBin = true) { deleted = true }
+        show { FileDialogsHost(ui, rig.environment, emptyList()) { messages.add(it) } }
+        waitFor { exists("folder-delete-confirm") }
+        rig.add("late.txt", folderId = folder)
+        compose.onNodeWithTag("folder-delete-confirm").performClick()
+        waitFor { messages.isNotEmpty() }
+        assertEquals(listOf("Only folders with no files in them can be deleted."), messages)
+        assertFalse(deleted)
+        assertEquals(1, rig.query("SELECT id FROM folders").size)
+        assertTrue(rig.query("SELECT id FROM trash_items").isEmpty())
     }
 
     @Test
@@ -295,6 +401,114 @@ class FilesScreenTest {
         waitFor { left == 1 }
     }
 
+    private fun searchFor(text: String) {
+        compose.onNodeWithTag("files-search-open").performClick()
+        waitFor { exists("files-search") }
+        compose.onNodeWithTag("files-search").performTextInput(text)
+    }
+
+    @Test
+    fun searchLooksThroughEveryFolderBelowTheOpenOneAndSaysWhereThingsAre() {
+        val bills = runBlocking { rig.files.createFolder("Bills", null) }
+        val year = runBlocking { rig.files.createFolder("2026", bills) }
+        val rentals = runBlocking { rig.files.createFolder("Rentals", year) }
+        val deep = rig.add("rent-march.txt", folderId = year)
+        val here = rig.add("rent-notes.txt", folderId = bills)
+        val outside = rig.add("rent-other.txt")
+        showFiles()
+        waitFor { exists("folder-row-$bills") }
+        compose.onNodeWithTag("folder-row-$bills").performClick()
+        waitFor { exists("file-row-$here") }
+        assertFalse(exists("file-row-$deep"))
+        searchFor("rent")
+        waitFor { exists("file-row-$deep") && exists("folder-row-$rentals") && exists("file-row-$here") }
+        assertFalse(exists("file-row-$outside"))
+        compose.onNodeWithTag("file-path-$deep", useUnmergedTree = true).assertTextEquals("Files › Bills › 2026")
+        compose.onNodeWithTag("file-path-$here", useUnmergedTree = true).assertTextEquals("Files › Bills")
+        compose.onNodeWithTag("folder-path-$rentals", useUnmergedTree = true).assertTextEquals("Files › Bills › 2026")
+    }
+
+    @Test
+    fun openingAFolderFoundBySearchClearsTheSearchAndShowsTheFolder() {
+        val bills = runBlocking { rig.files.createFolder("Bills", null) }
+        val year = runBlocking { rig.files.createFolder("2026", bills) }
+        val inside = rig.add("water.txt", folderId = year)
+        showFiles()
+        waitFor { exists("folder-row-$bills") }
+        searchFor("2026")
+        waitFor { exists("folder-row-$year") }
+        compose.onNodeWithTag("folder-row-$year").performClick()
+        waitFor { exists("file-row-$inside") && !exists("files-search") }
+        assertTrue(exists("crumb-$bills"))
+        assertTrue(exists("crumb-$year"))
+        assertEquals(0, compose.onAllNodesWithTag("file-path-$inside", useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun theOpenSearchTakesTheWholeBarAndCanBeCleared() {
+        val file = rig.add("bill.txt")
+        showFiles()
+        waitFor { exists("file-row-$file") }
+        assertTrue(compose.onNodeWithTag("files-sort").getUnclippedBoundsInRoot().bottom <= Sizes.topBar)
+        searchFor("zebra")
+        waitFor { exists("files-search-clear") && !exists("file-row-$file") }
+        assertFalse(exists("files-sort"))
+        assertFalse(exists("open-settings"))
+        compose.onNodeWithTag("files-search-clear").performClick()
+        waitFor { exists("file-row-$file") && !exists("files-search-clear") }
+        assertTrue(exists("files-search"))
+        compose.onNodeWithTag("files-search-close").performClick()
+        waitFor { !exists("files-search") && exists("files-sort") }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp")
+    fun theOpenFolderNameIsInViewEvenWhenItIsDeep() {
+        var parent: String? = null
+        repeat(8) { level -> parent = runBlocking { rig.files.createFolder("Level $level", parent) } }
+        val file = rig.add("deep.txt", folderId = parent)
+        showFiles()
+        rig.environment.requests.open(file)
+        waitFor { exists("file-row-$file") && exists("crumb-$parent") }
+        compose.waitForIdle()
+        compose.onNodeWithTag("crumb-$parent").assertIsDisplayed()
+    }
+
+    @Test
+    fun anOpenNameDialogComesBackAfterRecreation() {
+        listOf(FileDialog.Rename("F1", "draft.txt"), FileDialog.RenameFolder("D1", "Bills"), FileDialog.NewFolder(null), FileDialog.NewFolder("D1")).forEach { open ->
+            val saved = with(FileUiState.Saver) { SaverScope { true }.save(FileUiState().apply { dialog = open }) }
+            assertEquals(open, FileUiState.Saver.restore(saved!!)!!.dialog)
+        }
+        assertNull(with(FileUiState.Saver) { SaverScope { true }.save(FileUiState()) })
+    }
+
+    private fun showActionsFor(name: String) {
+        val file = rig.add(name)
+        val ui = FileUiState()
+        ui.dialog = FileDialog.Actions(runBlocking { rig.files.file(file)!! })
+        show { FileDialogsHost(ui, rig.environment, emptyList()) {} }
+        waitFor { exists("file-actions") }
+        compose.waitForIdle()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h804dp")
+    fun theFileSheetOpensFarEnoughToShowEveryAction() {
+        showActionsFor("bill.txt")
+        listOf("file-action-open", "file-action-share", "file-action-save", "file-action-rename", "file-action-delete").forEach {
+            compose.onNodeWithTag(it).assertIsDisplayed()
+        }
+        assertTrue(textShown("Open with…"))
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land")
+    fun theFileSheetScrollsToItsLastActionInLandscape() {
+        showActionsFor("bill.txt")
+        compose.onNodeWithTag("file-action-delete").performScrollTo().assertIsDisplayed()
+    }
+
     private fun thumb(id: String): Boolean = compose.onAllNodesWithTag("file-thumb-$id", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
     @Test
@@ -318,7 +532,7 @@ class FilesScreenTest {
         val folder = runBlocking { rig.files.createFolder("Receipts", null) }
         rig.add("bill.txt", folderId = folder)
         showFiles()
-        waitFor { exists("folder-row-$folder") }
+        waitFor { exists("folder-row-$folder") && textShown("1 item") }
         assertEquals(1, compose.onAllNodesWithText("1 item", useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 
@@ -329,7 +543,7 @@ class FilesScreenTest {
         val ui = FileUiState()
         val messages = ArrayList<String>()
         var deleted = false
-        ui.dialog = FileDialog.DeleteFolder(entity, com.ftapps.remft.data.files.SubtreeCounts(1, 0), toBin = true) { deleted = true }
+        ui.dialog = FileDialog.DeleteFolder(entity, toBin = true) { deleted = true }
         show { FileDialogsHost(ui, rig.environment, emptyList()) { messages.add(it) } }
         waitFor { exists("folder-delete-confirm") }
         rig.failDatabase = true
@@ -339,5 +553,185 @@ class FilesScreenTest {
         assertEquals(listOf("Could not delete the folder"), messages)
         assertFalse(deleted)
         assertEquals(1, rig.query("SELECT id FROM folders").size)
+    }
+
+    private fun openSheet(fileId: String) {
+        waitFor { exists("file-menu-$fileId") }
+        compose.onNodeWithTag("file-menu-$fileId").performClick()
+        waitFor { exists("file-actions") }
+    }
+
+    private fun nameLine(): String? = compose.onAllNodesWithTag("file-onedrive-name", useUnmergedTree = true).fetchSemanticsNodes()
+        .firstOrNull()?.config?.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
+
+    @Test
+    fun theFileSheetShowsTheOneDriveSavedNameAndFollowsTheMirror() {
+        val folder = runBlocking { rig.files.createFolder("Bills", null) }
+        val file = rig.add("invoice.pdf", folderId = folder, mime = "application/pdf")
+        val stored = rig.storedName(file)
+        showFiles()
+        waitFor { exists("folder-row-$folder") }
+        compose.onNodeWithTag("folder-row-$folder").performClick()
+        openSheet(file)
+        waitFor { nameLine() == "Not in OneDrive yet" }
+        rig.mirror(stored, "mirrored", "Files/Bills/2025/invoice (ab12cd).pdf")
+        waitFor { nameLine() == "OneDrive: Files › Bills › 2025 › invoice (ab12cd).pdf" }
+        rig.oneDriveOn.value = false
+        waitFor { nameLine() == "OneDrive is off" }
+        assertFalse(exists("file-onedrive-item"))
+    }
+
+    @Test
+    fun aMissingFileShowsWhereItWasLastSavedItsItemIdAndWhenItWasLastSeen() {
+        runBlocking { rig.settings.set("remft_date_format", "iso") }
+        val file = rig.add("invoice.pdf", mime = "application/pdf")
+        val stored = rig.storedName(file)
+        rig.mirror(stored, "remote-missing", "Files/Bills/2025/invoice (ab12cd).pdf")
+        rig.exec("UPDATE file_mirrors SET item_id = 'ITEM-42', mirrored_at = '2026-11-01T10:00:00.000Z', listed_at = '2026-11-12T08:00:00.000Z' WHERE local_path = '$stored'")
+        showFiles()
+        openSheet(file)
+        waitFor { nameLine() == "Missing in OneDrive. Last saved at: Files › Bills › 2025 › invoice (ab12cd).pdf · last seen 2026-11-12" }
+        assertTrue(textShown("OneDrive item id: ITEM-42"))
+    }
+
+    @Test
+    fun aMissingFileWithNoRecordedLocationShowsWhereItBelongs() {
+        val file = rig.add("invoice.pdf", mime = "application/pdf")
+        val stored = rig.storedName(file)
+        rig.mirror(stored, "missing", null)
+        showFiles()
+        openSheet(file)
+        val name = MirrorPaths.fileName(file, "invoice.pdf", stored)
+        waitFor { nameLine() == "Missing in OneDrive. It belongs at: Files › $name" }
+    }
+
+    @Test
+    fun aTaskAttachmentSheetShowsTheOneDriveName() {
+        val task = runBlocking { rig.tasks.repository.create(TaskDraft(title = "Trip")) }
+        val file = rig.add("ticket.pdf", targetType = "task", targetId = task, mime = "application/pdf")
+        rig.mirror(rig.storedName(file), "mirrored", "Files/Tasks/Trip/ticket.pdf")
+        show { AttachmentsSection("task", task, {}) }
+        openSheet(file)
+        waitFor { nameLine() == "OneDrive: Files › Tasks › Trip › ticket.pdf" }
+    }
+
+    @Test
+    fun aNoteAttachmentSheetShowsTheOneDriveName() {
+        val note = runBlocking { rig.notes.create("Trip", "body") }
+        val file = rig.add("map.pdf", targetType = "note", targetId = note, mime = "application/pdf")
+        rig.mirror(rig.storedName(file), "mirrored", "Files/Notes/Trip/map.pdf")
+        show { AttachmentsSection("note", note, {}) }
+        openSheet(file)
+        waitFor { nameLine() == "OneDrive: Files › Notes › Trip › map.pdf" }
+    }
+    private fun selectable(tag: String): Boolean = compose.onAllNodes(hasTestTag(tag) and hasAnyAncestor(hasTestTag("onedrive-selectable")), useUnmergedTree = true)
+        .fetchSemanticsNodes().isNotEmpty()
+
+    private fun openFolderDelete(folder: String) {
+        compose.onNodeWithTag("folder-menu-$folder").performClick()
+        waitFor { exists("folder-action-delete") }
+        compose.onNodeWithTag("folder-action-delete").performClick()
+    }
+
+    @Test
+    fun deletingAFolderWithEmptySubfoldersSaysTheyGoWithIt() {
+        val top = runBlocking { rig.files.createFolder("Shell", null) }
+        runBlocking { rig.files.createFolder("Inner", top) }
+        runBlocking { rig.files.createFolder("Deep", rig.files.createFolder("Middle", top)) }
+        val single = runBlocking { rig.files.createFolder("Single", null) }
+        runBlocking { rig.files.createFolder("Only", single) }
+        showFiles()
+        waitFor { exists("folder-row-$top") && exists("folder-row-$single") }
+        openFolderDelete(top)
+        waitFor { textShown("The folder and its 3 empty subfolders go to the recycle bin together — you can restore them from Settings → Your data → Recycle bin.") }
+        compose.onNodeWithText("Cancel").performClick()
+        waitFor { !exists("folder-delete-confirm") }
+        runBlocking { rig.settings.set("remft_bin_enabled", "false") }
+        openFolderDelete(top)
+        waitFor { textShown("The folder and its 3 empty subfolders are deleted. This cannot be undone.") }
+        compose.onNodeWithText("Cancel").performClick()
+        waitFor { !exists("folder-delete-confirm") }
+        openFolderDelete(single)
+        waitFor { textShown("The folder and its 1 empty subfolder are deleted. This cannot be undone.") }
+        compose.onNodeWithText("Cancel").performClick()
+        waitFor { !exists("folder-delete-confirm") }
+        val empty = runBlocking { rig.files.createFolder("Empty", null) }
+        waitFor { exists("folder-row-$empty") }
+        openFolderDelete(empty)
+        waitFor { textShown("The folder is empty. This cannot be undone.") }
+    }
+
+    @Test
+    fun aFolderDeleteCheckThatFailsSaysSoInsteadOfCrashing() {
+        val folder = runBlocking { rig.files.createFolder("Receipts", null) }
+        val entity = runBlocking { rig.holder.db.filesDao().folder(folder)!! }
+        val ui = FileUiState()
+        val messages = ArrayList<String>()
+        ui.dialog = FileDialog.FolderActions(entity)
+        show { FileDialogsHost(ui, rig.environment, emptyList()) { messages.add(it) } }
+        waitFor { exists("folder-action-delete") }
+        rig.failDatabase = true
+        compose.onNodeWithTag("folder-action-delete").performClick()
+        waitFor { messages.isNotEmpty() }
+        rig.failDatabase = false
+        assertEquals(listOf("Could not delete the folder"), messages)
+        assertFalse(exists("folder-delete-confirm"))
+        assertFalse(exists("folder-delete-blocked"))
+        assertEquals(1, rig.query("SELECT id FROM folders").size)
+    }
+
+    @Test
+    fun aFileBeingUploadedAgainShowsItsRecordedPathAsUpdating() {
+        val file = rig.add("invoice.pdf", mime = "application/pdf")
+        val stored = rig.storedName(file)
+        rig.mirror(stored, "failed", "Files/Bills/invoice.pdf")
+        showFiles()
+        openSheet(file)
+        waitFor { nameLine() == "OneDrive: Files › Bills › invoice.pdf (updating)" }
+        rig.mirror(stored, "uploading", null)
+        waitFor { nameLine() == "Not in OneDrive yet" }
+        rig.mirror(stored, "uploading", "Files/Bills/invoice.pdf")
+        waitFor { nameLine() == "OneDrive: Files › Bills › invoice.pdf (updating)" }
+    }
+
+    @Test
+    fun aFolderHoldingOnlyAnAttachmentIsNotCountedAsEmpty() {
+        val folder = runBlocking { rig.files.createFolder("Trips", null) }
+        val task = runBlocking { rig.tasks.repository.create(TaskDraft(title = "Trip")) }
+        rig.add("ticket.pdf", targetType = "task", targetId = task, folderId = folder, mime = "application/pdf")
+        assertEquals(folder, rig.query("SELECT folder_id FROM file_rows").single()["folder_id"])
+        showFiles()
+        waitFor { exists("folder-row-$folder") }
+        waitFor { textShown("1 item") }
+        assertFalse(textShown("0 items"))
+        openFolderDelete(folder)
+        waitFor { exists("folder-delete-blocked") }
+    }
+
+    @Test
+    fun theOneDriveLineIsSelectable() {
+        val file = rig.add("invoice.pdf", mime = "application/pdf")
+        val stored = rig.storedName(file)
+        rig.mirror(stored, "missing", "Files/invoice.pdf")
+        rig.exec("UPDATE file_mirrors SET item_id = 'ITEM-7' WHERE local_path = '$stored'")
+        showFiles()
+        openSheet(file)
+        waitFor { exists("file-onedrive-item") }
+        assertTrue(selectable("file-onedrive-name"))
+        assertTrue(selectable("file-onedrive-item"))
+    }
+
+    @Test
+    fun aMissingFileWithNoLocationAtAllSaysNoneIsRecorded() {
+        val file = rig.add("invoice.pdf", mime = "application/pdf")
+        val row = runBlocking { rig.holder.db.filesDao().file(file)!! }.copy(localPath = "ghost.pdf")
+        rig.mirror("ghost.pdf", "missing", null)
+        val ui = FileUiState()
+        ui.dialog = FileDialog.Actions(row)
+        show { FileDialogsHost(ui, rig.environment, emptyList()) {} }
+        waitFor { exists("file-actions") }
+        waitFor { nameLine() == "Missing in OneDrive. No OneDrive location recorded." }
+        assertFalse(exists("file-onedrive-item"))
+        assertTrue(selectable("file-onedrive-name"))
     }
 }

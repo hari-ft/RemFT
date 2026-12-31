@@ -227,6 +227,7 @@ fun FileRowCard(
     highlighted: Boolean = false,
     badge: String? = null,
     position: GroupPosition = GroupPosition.Single,
+    location: String? = null,
 ) {
     val file = rememberLocalFile(env, row)
     val subtitle = listOfNotNull(formatBytes(row.sizeBytes), fileDate(row.createdAt, format, env.clock.zone)).joinToString(" · ")
@@ -237,9 +238,21 @@ fun FileRowCard(
         modifier = if (position == GroupPosition.Single) Modifier.padding(vertical = Space.x1) else Modifier,
     ) {
         FileCardContainer(position, "file-row-${row.id}", highlighted = highlighted) {
-            FileRowContent(row.name, subtitle, badge, row.id, onOpen, onMore, leading = { FileThumb(row, file) })
+            FileRowContent(row.name, subtitle, badge, row.id, onOpen, onMore, location = location, leading = { FileThumb(row, file) })
         }
     }
+}
+
+@Composable
+fun LocationLine(text: String, tag: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.StartEllipsis,
+        modifier = Modifier.testTag(tag),
+    )
 }
 
 @Composable
@@ -250,6 +263,7 @@ private fun FileRowContent(
     id: String,
     onOpen: () -> Unit,
     onMore: () -> Unit,
+    location: String? = null,
     leading: @Composable () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -259,6 +273,7 @@ private fun FileRowContent(
         onClick = onOpen,
         below = {
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1)
+            if (location != null) LocationLine(location, "file-path-$id")
             if (badge != null) {
                 StatusChip(
                     badge,

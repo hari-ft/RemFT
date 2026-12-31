@@ -12,6 +12,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.MonthDay
 import java.time.ZoneOffset
 
 class SeriesEngineTest {
@@ -181,6 +182,20 @@ class SeriesEngineTest {
     }
 
     @Test
+    fun `archiving or cancelling a completed one keeps the next, reopening it withdraws it`() {
+        for (status in listOf("archived", "cancelled")) {
+            val (id, head) = startCompletion()
+            complete(head)
+            val next = db.rowsOf(id).single { it.id != head }
+            db.setStatus(head, status)
+            assertEquals(status, next, db.rowsOf(id).single { it.id != head })
+
+            reopen(head)
+            assertEquals(status, head, db.rowsOf(id).single().id)
+        }
+    }
+
+    @Test
     fun `re-completing a row whose successor is already done spawns nothing`() {
         val (id, head) = startCompletion()
         complete(head)
@@ -278,6 +293,22 @@ class SeriesEngineTest {
         val id = start(daily, anchorAt = utc(2027, 3, 20, 9))
         db.stop(id, fromDay = "2027-03-25")
         assertEquals((20..24).map { "2027-03-$it" }, db.rowsOf(id).map { it.occurrenceDate })
+    }
+
+    @Test
+    fun `stopping again from an older open occurrence makes it a plain task`() {
+        val id = start(daily, anchorAt = utc(2027, 3, 20, 9))
+        val older = db.onDay(id, "2027-03-20")
+        db.now = t0.plus(Duration.ofDays(1))
+        db.stop(id, keepTaskId = db.onDay(id, "2027-03-21").id)
+        assertEquals(id, db.row(older.id).seriesId)
+
+        db.stop(id, keepTaskId = older.id)
+        val plain = db.row(older.id)
+        assertNull(plain.seriesId)
+        assertNull(plain.occurrenceDate)
+        assertEquals("open", plain.status)
+        assertEquals(older.dueAt, plain.dueAt)
     }
 
     @Test
@@ -388,6 +419,76 @@ class SeriesEngineTest {
         assertEquals("2027-03-25", next.first().occurrenceDate)
         assertTrue(next.all { it.title == "New layout" })
         assertEquals(366, old.size + next.size)
+    }
+
+    private fun monthlyOnThe31st(now: Instant): String =
+        start(RepeatRule(freq = RepeatFreq.Monthly), anchorAt = utc(2027, 1, 31, 9), now = now)
+
+    @Test
+    fun `this and future - monthly on the 31st, renamed on 28 February, stays on the 31st`() {
+        val now = utc(2027, 1, 20, 10)
+        val id = monthlyOnThe31st(now)
+        val planned = allDueDays()
+        val target = db.onDay(id, "2027-02-28")
+        db.write(target.id) { it.copy(title = "Pay rent") }
+        propagate(now, target.id, TaskEdit(title = Edit("Pay rent")), EditScope.Future)
+
+        assertEquals(planned, allDueDays())
+        val next = db.row(target.id).seriesId!!
+        assertEquals(listOf("2027-02-28", "2027-03-31", "2027-04-30"), days(next).take(3))
+        assertEquals(listOf(31), ruleOf(next).byMonthDay)
+        db.roll(utc(2028, 1, 21, 10))
+        assertTrue(days(next).containsAll(listOf("2028-01-31", "2028-02-29", "2028-03-31")))
+        expectNoDuplicates(allDueDays().map { it.substring(0, 7) })
+    }
+
+    @Test
+    fun `this and future - yearly on 29 February, renamed in a common year, stays on the 29th`() {
+        val now = utc(2028, 3, 1, 10)
+        val id = start(RepeatRule(freq = RepeatFreq.Yearly), anchorAt = utc(2028, 2, 29, 9), now = now)
+        val target = db.onDay(id, "2029-02-28")
+        db.write(target.id) { it.copy(title = "Leap day") }
+        propagate(now, target.id, TaskEdit(title = Edit("Leap day")), EditScope.Future)
+
+        val next = db.row(target.id).seriesId!!
+        assertEquals(listOf(29), ruleOf(next).byMonthDay)
+        assertEquals(listOf(2), ruleOf(next).byMonth)
+        db.roll(utc(2031, 3, 2, 10))
+        assertEquals(listOf("2029-02-28", "2032-02-29"), days(next))
+    }
+
+    @Test
+    fun `this and future - renaming an occurrence moved to another time keeps the series time`() {
+        val id = start(daily, anchorAt = utc(2027, 3, 20, 9))
+        val target = db.onDay(id, "2027-03-25")
+        db.update(target.id, TaskEdit(dueAt = Edit(utc(2027, 3, 25, 11))), EditScope.This)
+        db.update(target.id, TaskEdit(title = Edit("Drink tea")), EditScope.Future)
+
+        val renamed = db.row(target.id)
+        assertEquals(utc(2027, 3, 25, 11), renamed.dueAt)
+        val next = renamed.seriesId!!
+        assertEquals(utc(2027, 3, 25, 9), db.series(next)!!.anchorAt)
+        assertEquals(utc(2027, 3, 26, 9), db.onDay(next, "2027-03-26").dueAt)
+        db.roll(t0.plus(Duration.ofDays(1)))
+        assertEquals(utc(2028, 3, 20, 9), db.onDay(next, "2028-03-20").dueAt)
+    }
+
+    @Test
+    fun `this and future - a moved time on a short month keeps both the 31st and the series time`() {
+        val now = utc(2027, 1, 20, 10)
+        db.now = now
+        val id = monthlyOnThe31st(now)
+        val planned = allDueDays()
+        val target = db.onDay(id, "2027-02-28")
+        db.update(target.id, TaskEdit(dueAt = Edit(utc(2027, 2, 28, 11))), EditScope.This)
+        db.update(target.id, TaskEdit(priority = Edit("high")), EditScope.Future)
+
+        assertEquals(planned, allDueDays())
+        val next = db.row(target.id).seriesId!!
+        assertEquals(utc(2027, 2, 28, 9), db.series(next)!!.anchorAt)
+        assertEquals(listOf(31), ruleOf(next).byMonthDay)
+        db.roll(utc(2028, 1, 31, 10))
+        assertEquals(utc(2028, 1, 31, 9), db.onDay(next, "2028-01-31").dueAt)
     }
 
     @Test
@@ -696,6 +797,14 @@ class SeriesEngineTest {
         val next = days(moved.seriesId!!)
         assertEquals(listOf("2027-05-19", "2027-06-16", "2027-07-21"), next.take(3))
         expectNoDuplicates(allDueDays())
+    }
+
+    @Test
+    fun `ruleFollowingDay - a yearly day follows only where its season has it`() {
+        val winter = RepeatSeason(MonthDay.of(12, 15), MonthDay.of(1, 10))
+        val rule = RepeatRule(RepeatFreq.Yearly, byMonthDay = listOf(20), byMonth = listOf(12), season = winter)
+        assertEquals(rule.copy(byMonthDay = listOf(5), byMonth = listOf(1)), follow(rule, from = "2026-12-20", to = "2027-01-05"))
+        assertNull(follow(rule, from = "2026-12-20", to = "2027-03-05"))
     }
 
     @Test

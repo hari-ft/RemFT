@@ -63,6 +63,8 @@ import com.ftapps.remft.ui.settings.SettingsGeneralScreen
 import com.ftapps.remft.ui.settings.alarmSettingsDestinations
 import com.ftapps.remft.ui.settings.openAlarmSettings
 import com.ftapps.remft.ui.settings.SettingsScreen
+import com.ftapps.remft.ui.voice.SettingsVoiceRoute
+import com.ftapps.remft.ui.voice.voiceSettingsDestination
 import com.ftapps.remft.ui.theme.Breakpoints
 import com.ftapps.remft.ui.theme.Motion
 import com.ftapps.remft.ui.theme.Sizes
@@ -72,6 +74,7 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 
 val BottomBarClearance = Sizes.navBarHeight + Space.x4
+private val SearchDialogMinHeight = 480.dp
 
 @Composable
 fun AppShell(
@@ -117,7 +120,7 @@ fun AppShell(
                     }
                 }
                 AppUndoHost(bottomBar = !wide && current != null, modifier = Modifier.align(Alignment.BottomCenter))
-                GlobalSearchHost(navController, wide = maxWidth >= Breakpoints.searchDialog)
+                GlobalSearchHost(navController, wide = maxWidth >= Breakpoints.searchDialog, short = maxHeight < SearchDialogMinHeight)
                 if (!wide && current != null) {
                     BottomBar(
                         current = current,
@@ -147,11 +150,17 @@ private fun RemftNavHost(navController: NavHostController, showBottomBar: Boolea
         composable<InboxRoute> { InboxScreen(bottomPadding, openSettings) }
         notesSection(navController, bottomPadding, openSettings)
         composable<FilesRoute> {
-            FilesScreen(bottomPadding, openSettings, { navController.openTask(it) }, { navController.navigate(NoteRoute(it)) { launchSingleTop = true } })
+            FilesScreen(
+                bottomPadding,
+                openSettings,
+                { navController.openTask(it) },
+                { navController.navigate(NoteRoute(it)) { launchSingleTop = true } },
+                { navController.openAutoBackup() },
+            )
         }
-        composable<SettingsRoute> {
+        composable<SettingsRoute> { entry ->
             SettingsScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.goBack(entry) },
                 onOpenGeneral = { navController.navigate(SettingsGeneralRoute) },
                 onOpenBackup = { navController.navigate(SettingsBackupRoute) },
                 onOpenNotifications = { navController.openAlarmSettings(NotificationsSettingsRoute) },
@@ -160,17 +169,19 @@ private fun RemftNavHost(navController: NavHostController, showBottomBar: Boolea
                 onOpenCompleted = { navController.navigate(SettingsCompletedRoute) },
                 onOpenScheduled = { navController.navigate(SettingsScheduledRoute) },
                 onOpenBin = { navController.navigate(SettingsBinRoute) },
+                onOpenVoice = { navController.navigate(SettingsVoiceRoute) { launchSingleTop = true } },
             )
         }
-        composable<SettingsGeneralRoute> { SettingsGeneralScreen(onBack = { navController.popBackStack() }, onReplayTour = onReplayTour) }
+        composable<SettingsGeneralRoute> { entry -> SettingsGeneralScreen(onBack = { navController.goBack(entry) }, onReplayTour = onReplayTour) }
         taskDestinations(navController)
-        composable<SettingsBackupRoute> {
-            BackupSettingsScreen(onBack = { navController.popBackStack() }, onOpenAutoBackup = { navController.openAutoBackup() })
+        composable<SettingsBackupRoute> { entry ->
+            BackupSettingsScreen(onBack = { navController.goBack(entry) }, onOpenAutoBackup = { navController.openAutoBackup() })
         }
         oneDriveDestinations(navController)
         alarmSettingsDestinations(navController)
-        filesDestinations(onBack = { navController.popBackStack() }, onOpenTask = { navController.openTask(it) })
-        scheduledDestinations(onBack = { navController.popBackStack() }, onOpenTask = { navController.openTask(it) })
+        voiceSettingsDestination(onBack = { navController.goBack(SettingsVoiceRoute::class) })
+        filesDestinations(navController, onOpenTask = { navController.openTask(it) })
+        scheduledDestinations(onBack = { navController.goBack(SettingsScheduledRoute::class) }, onOpenTask = { navController.openTask(it) })
     }
 }
 

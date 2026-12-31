@@ -145,7 +145,7 @@ class HomeTasksScreenTest {
     @Test
     fun aTaskRestoredFromTheBinAfterTheUndoWindowShowsOnHomeAgain() {
         val id = create(TaskDraft(title = "Old errand"))
-        val bin = RecycleBin({ tasks.holder.db }, tasks.settings, tasks.attachments, { runBlocking { tasks.identity.resolve().workspaceId } })
+        val bin = RecycleBin(tasks.holder, tasks.settings, tasks.attachments, { runBlocking { tasks.identity.resolve().workspaceId } })
         show()
         waitFor { compose.onAllNodesWithTextCount("Old errand") == 1 }
         compose.onNodeWithTag("swipe-$id").performTouchInput { swipeLeft() }

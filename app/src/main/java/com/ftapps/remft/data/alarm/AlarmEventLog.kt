@@ -1,6 +1,6 @@
 package com.ftapps.remft.data.alarm
 
-import com.ftapps.remft.data.db.RemftDatabase
+import com.ftapps.remft.data.db.DatabaseSource
 import com.ftapps.remft.data.db.entity.AlarmEventEntity
 import com.ftapps.remft.domain.alarm.PlannedNotification
 import com.ftapps.remft.domain.alarm.ScheduledDelivery
@@ -25,7 +25,7 @@ object AlarmLogLane {
     const val INAPP = "inapp"
 }
 
-class AlarmEventLog(private val database: () -> RemftDatabase, private val clock: Clock) {
+class AlarmEventLog(private val database: DatabaseSource, private val clock: Clock) {
     private val dao: AlarmDao get() = database().alarmDao()
 
     suspend fun record(
@@ -84,7 +84,7 @@ class AlarmEventLog(private val database: () -> RemftDatabase, private val clock
         emptyList()
     }
 
-    fun watch(limit: Int = LIMIT): Flow<List<AlarmEventEntity>> = dao.watchRecentEvents(limit)
+    fun watch(limit: Int = LIMIT): Flow<List<AlarmEventEntity>> = database.watch { it.alarmDao().watchRecentEvents(limit) }
 
     suspend fun clear() = dao.clearEvents()
 

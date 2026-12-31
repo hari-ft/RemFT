@@ -47,6 +47,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,18 +75,24 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ftapps.remft.R
 import com.ftapps.remft.data.alarm.AppLogs
+import com.ftapps.remft.data.tasks.TasksRepository
 import com.ftapps.remft.domain.search.GlobalSearch
 import com.ftapps.remft.domain.search.GlobalSearchGroup
 import com.ftapps.remft.domain.search.GlobalSearchItem
 import com.ftapps.remft.domain.search.GlobalSearchKind
 import com.ftapps.remft.domain.search.PaletteEntry
+import com.ftapps.remft.domain.settings.DateFormatId
 import com.ftapps.remft.domain.text.fill
+import com.ftapps.remft.domain.time.DateFormats
 import com.ftapps.remft.ui.components.ChipTone
 import com.ftapps.remft.ui.components.GroupedCardItem
 import com.ftapps.remft.ui.components.RemftIconButton
 import com.ftapps.remft.ui.components.StatusChip
 import com.ftapps.remft.ui.empty.EmptyIllustration
 import com.ftapps.remft.ui.empty.IllustratedEmptyState
+import com.ftapps.remft.ui.tasks.LocalTasksEnvironment
+import com.ftapps.remft.ui.tasks.rememberDateFormat
+import com.ftapps.remft.ui.tasks.toLocal
 import com.ftapps.remft.ui.theme.GroupPosition
 import com.ftapps.remft.ui.theme.MarkedShapes
 import com.ftapps.remft.ui.theme.RemftTheme
@@ -93,10 +100,31 @@ import com.ftapps.remft.ui.theme.Space
 import com.ftapps.remft.ui.theme.groupPosition
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import java.time.LocalDateTime
 
 private const val DEBOUNCE_MS = 150L
 
-private class PaletteResults(val query: String, val groups: List<GlobalSearchGroup>)
+private class PaletteResults(
+    val query: String,
+    val groups: List<GlobalSearchGroup>,
+    val dueDates: Map<String, LocalDateTime> = emptyMap(),
+)
+
+private class PaletteRecents(val items: List<GlobalSearchItem>, val dueDates: Map<String, LocalDateTime> = emptyMap())
+
+private suspend fun TasksRepository.dueDates(items: List<GlobalSearchItem>): Map<String, LocalDateTime> {
+    val dates = mutableMapOf<String, LocalDateTime>()
+    items.filter { it.kind == GlobalSearchKind.Task }.forEach { item ->
+        val due = runCatching { detail(item.id)?.task?.dueAt }.getOrNull()
+        if (due != null) dates[item.id] = due.toLocal(zone)
+    }
+    return dates
+}
+
+private fun GlobalSearchItem.withDueDate(dates: Map<String, LocalDateTime>, format: DateFormatId): GlobalSearchItem {
+    val due = dates[id] ?: return this
+    return copy(context = listOfNotNull(DateFormats.short(due, format), context?.takeIf { it.isNotEmpty() }).joinToString(" · "))
+}
 
 @Composable
 fun GlobalSearchPalette(
@@ -104,16 +132,20 @@ fun GlobalSearchPalette(
     wide: Boolean,
     onDismiss: () -> Unit,
     onChoose: (PaletteEntry) -> Unit,
+    short: Boolean = false,
 ) {
-    var text by remember { mutableStateOf("") }
+    val tasks = LocalTasksEnvironment.current.repository
+    val dateFormat = rememberDateFormat()
+    var text by rememberSaveable { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf(PaletteResults("", emptyList())) }
     var active by remember { mutableIntStateOf(0) }
     var chosen by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     val recentKeys by remember(search) { search.recents.recents() }.collectAsStateWithLifecycle(emptyList())
-    val recentItems by produceState(emptyList<GlobalSearchItem>(), recentKeys) {
-        value = runCatching { search.repository.recentItems(recentKeys) }.getOrDefault(emptyList())
+    val recentItems by produceState(PaletteRecents(emptyList()), recentKeys) {
+        val items = runCatching { search.repository.recentItems(recentKeys) }.getOrDefault(emptyList())
+        value = PaletteRecents(items, tasks.dueDates(items))
     }
     LaunchedEffect(text) {
         delay(DEBOUNCE_MS)
@@ -124,14 +156,21 @@ fun GlobalSearchPalette(
         results = if (query.isEmpty()) {
             PaletteResults("", emptyList())
         } else {
-            PaletteResults(query, runCatching { search.repository.global(query) }.onFailure { if (it !is CancellationException) AppLogs.warn("app.search_failed", it) }.getOrDefault(emptyList()))
+            val found = runCatching { search.repository.global(query) }.onFailure { if (it !is CancellationException) AppLogs.warn("app.search_failed", it) }.getOrDefault(emptyList())
+            PaletteResults(query, found, tasks.dueDates(found.flatMap { it.items }))
         }
     }
     val searching = query.isNotEmpty()
     val loading = searching && results.query != query
     val hidden by search.hidden.collectAsStateWithLifecycle()
-    val groups = if (searching && !loading) GlobalSearch.withoutHidden(results.groups, hidden) else emptyList()
-    val shownRecents = recentItems.filterNot { it.id in hidden }
+    val groups = if (searching && !loading) {
+        GlobalSearch.withoutHidden(results.groups, hidden).map { group ->
+            group.copy(items = group.items.map { it.withDueDate(results.dueDates, dateFormat) })
+        }
+    } else {
+        emptyList()
+    }
+    val shownRecents = recentItems.items.filterNot { it.id in hidden }.map { it.withDueDate(recentItems.dueDates, dateFormat) }
     val entries = GlobalSearch.entries(text, if (searching) emptyList() else shownRecents, groups)
     if (active >= entries.size) active = 0
     val choose: (PaletteEntry) -> Unit = { entry ->
@@ -194,10 +233,12 @@ fun GlobalSearchPalette(
                 onChoose = choose,
             )
         }
-        PaletteFooter(
-            count = if (searching && !loading) stringResource(R.string.search_global_resultCount).fill("count" to total) else "",
-            showKeys = wide && entries.isNotEmpty(),
-        )
+        if (!short) {
+            PaletteFooter(
+                count = if (searching && !loading) stringResource(R.string.search_global_resultCount).fill("count" to total) else "",
+                showKeys = wide && entries.isNotEmpty(),
+            )
+        }
     }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
@@ -232,7 +273,7 @@ fun GlobalSearchPalette(
             ) {
                 Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                     Row(
-                        Modifier.fillMaxWidth().padding(start = Space.x1, top = Space.x2, end = Space.x4, bottom = Space.x2),
+                        Modifier.fillMaxWidth().padding(start = Space.x1, end = Space.x4).padding(vertical = if (short) 0.dp else Space.x2),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RemftIconButton(icon = Icons.AutoMirrored.Filled.ArrowBack, label = stringResource(R.string.common_close), onClick = onDismiss, modifier = Modifier.testTag("global-search-close"))

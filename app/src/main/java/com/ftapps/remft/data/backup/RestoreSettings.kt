@@ -20,14 +20,18 @@ object RestoreSettings {
             store.remove(BackupSettings.pendingKey)
             return false
         }
+        apply(store, parsed)
+        return true
+    }
+
+    suspend fun apply(store: SettingsStore, settings: Map<String, String>) {
         val values = LinkedHashMap<String, String>()
         val removing = ArrayList<String>()
-        for ((key, value) in BackupSettings.changesToApply(parsed)) {
+        for ((key, value) in BackupSettings.changesToApply(settings)) {
             if (value == null) removing.add(key) else values[key] = value
         }
         removing.add(BackupSettings.pendingKey)
         if (!store.setAll(values, removing)) throw SettingsUnavailable(IllegalStateException("settings not applied"))
         AppLogs.info("restore.settings_applied", mapOf("changed" to values.size, "cleared" to removing.size - 1))
-        return true
     }
 }

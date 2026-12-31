@@ -11,6 +11,7 @@ import com.ftapps.remft.domain.backup.FileOps
 import com.ftapps.remft.domain.backup.auto.StoredBackup
 import com.ftapps.remft.domain.settings.SettingKeys
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
@@ -33,7 +34,7 @@ class OneDriveBackups(
     override suspend fun list(): List<StoredBackup> = sorted(graph.list())
 
     override suspend fun download(backup: StoredBackup, to: File, onProgress: (Long) -> Unit): Boolean =
-        graph.download(backup.id, null, backup.size, to, onProgress)
+        graph.download(backup.id, null, backup.size, to, onProgress = onProgress) != null
 
     companion object {
         fun sorted(all: Iterable<StoredBackup>, zone: ZoneId = ZoneId.systemDefault()): List<StoredBackup> {
@@ -88,7 +89,7 @@ class OneDriveRestoredFiles(
             if (failed == 0 && done == pending.size) store.remove(SettingKeys.MirrorDownloadsPending.name)
             log.info("backup.restore_files", mapOf("done" to done, "failed" to failed, "total" to pending.size))
         } finally {
-            withContext(Dispatchers.IO) { sql.close() }
+            withContext(NonCancellable + Dispatchers.IO) { sql.close() }
         }
     }
 }

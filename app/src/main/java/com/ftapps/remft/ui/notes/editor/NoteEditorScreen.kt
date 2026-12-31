@@ -1,5 +1,7 @@
 package com.ftapps.remft.ui.notes.editor
 
+import com.ftapps.remft.data.voice.VoiceText
+import com.ftapps.remft.ui.voice.VoiceMicButton
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -11,17 +13,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Archive
@@ -54,12 +61,11 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -71,9 +77,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -102,6 +110,7 @@ import com.ftapps.remft.ui.components.EmptyState
 import com.ftapps.remft.ui.components.RemftDialog
 import com.ftapps.remft.ui.components.RemftIconButton
 import com.ftapps.remft.ui.components.RemftTextButton
+import com.ftapps.remft.ui.components.RemftTopBar
 import com.ftapps.remft.ui.files.FilesEnvironment
 import com.ftapps.remft.ui.files.LocalFilesEnvironment
 import com.ftapps.remft.ui.files.NoteAttachments
@@ -145,7 +154,7 @@ fun NoteEditorScreen(
         topBar = { EditorTopBar(viewModel, exportViewModel, requestClose) },
         modifier = Modifier.testTag("screen-note-editor"),
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding).imePadding()) {
+        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
             when (viewModel.load) {
                 LoadState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 LoadState.NotFound -> EmptyState(
@@ -169,6 +178,7 @@ fun NoteEditorScreen(
             },
             onDiscard = {
                 confirmLeave = false
+                viewModel.discardExternal()
                 onBack()
             },
             onCancel = { confirmLeave = false },
@@ -214,6 +224,9 @@ private fun ExternalMessages(viewModel: NoteEditorViewModel, snackbar: SnackbarH
         ExternalMessage.SaveFailed -> stringResource(R.string.note_extSaveFailed)
         ExternalMessage.LostAccess -> stringResource(R.string.note_extLostAccess)
         ExternalMessage.CopySaved -> stringResource(R.string.note_exportSaved)
+        ExternalMessage.NoteFull -> stringResource(R.string.notes_full)
+        ExternalMessage.NoteFailed -> stringResource(R.string.notes_saveAsNoteFailed)
+        ExternalMessage.TooBigForNote -> stringResource(R.string.notes_tooBigForNote)
         null -> null
     }
     LaunchedEffect(message) {
@@ -238,7 +251,7 @@ private fun ConflictDialog(viewModel: NoteEditorViewModel) {
         confirmButton = { RemftTextButton(stringResource(R.string.common_cancel), onClick = viewModel::dismissConflict) },
         title = stringResource(R.string.note_extConflictTitle),
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(stringResource(R.string.note_extConflictBody).fill("name" to name), style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(Space.x2))
                 ListItem(
@@ -264,9 +277,13 @@ private fun ConflictDialog(viewModel: NoteEditorViewModel) {
     )
 }
 
+private fun Modifier.foldedAway(folded: Boolean): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    if (folded) layout(0, 0) {} else layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+}
+
 private fun Modifier.clickableRow(onClick: () -> Unit): Modifier = this.clickable(onClick = onClick)
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EditorTopBar(viewModel: NoteEditorViewModel, exportViewModel: NoteExportViewModel, onBack: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
@@ -289,15 +306,8 @@ private fun EditorTopBar(viewModel: NoteEditorViewModel, exportViewModel: NoteEx
         },
         onFailed = { toast(context, pickFailed) },
     )
-    TopAppBar(
-        title = {
-            Text(
-                stringResource(if (viewModel.isExternal) R.string.note_extTitle else R.string.note_detailTitle),
-                style = MaterialTheme.typography.titleLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
+    RemftTopBar(
+        title = stringResource(if (viewModel.isExternal) R.string.note_extTitle else R.string.note_detailTitle),
         navigationIcon = {
             RemftIconButton(label = stringResource(R.string.common_close), onClick = onBack, modifier = Modifier.testTag("back")) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_close))
@@ -359,13 +369,6 @@ private fun EditorTopBar(viewModel: NoteEditorViewModel, exportViewModel: NoteEx
                 }
             }
         },
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-            scrolledContainerColor = MaterialTheme.colorScheme.surface,
-            navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
-            actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            titleContentColor = MaterialTheme.colorScheme.onSurface,
-        ),
     )
     attachmentsFor?.let { id ->
         NoteAttachmentsSheet(id, onDismiss = { attachmentsFor = null }, launcher = attachLauncher) { toast(context, it) }
@@ -561,12 +564,16 @@ private fun EditorBody(viewModel: NoteEditorViewModel) {
         document?.let { doc -> Outline.forAnchor(doc.headings, anchor)?.let(::jumpTo) }
     }
 
+    val ime = WindowInsets.ime
+    val density = LocalDensity.current
+    val keyboardOpen by remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= Breakpoints.splitView
+        val cramped = keyboardOpen && maxHeight < CRAMPED_HEIGHT
         Column(Modifier.fillMaxSize()) {
-            if (viewModel.isExternal) ExternalBand(viewModel)
+            if (viewModel.isExternal && !cramped) ExternalBand(viewModel)
             ModeBar(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = Space.x3, vertical = Space.x1).testTag("mode-bar"),
+                modifier = Modifier.foldedAway(cramped).fillMaxWidth().padding(horizontal = Space.x3, vertical = Space.x1).testTag("mode-bar"),
                 segments = {
                     val segmentColors = SegmentedButtonDefaults.colors(
                         activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -599,6 +606,17 @@ private fun EditorBody(viewModel: NoteEditorViewModel) {
                 actions = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
+                            if (viewModel.mode == EditorMode.Source) {
+                                VoiceMicButton(
+                                    tag = "voice-note",
+                                    label = stringResource(R.string.voice_speakNote),
+                                    onText = { spoken ->
+                                        val current = viewModel.source
+                                        val insert = VoiceText.insertion(current.text, current.selection.min, current.selection.max, spoken)
+                                        if (insert.isNotEmpty()) viewModel.insertText(insert)
+                                    },
+                                )
+                            }
                             RemftIconButton(label = stringResource(R.string.note_outline), onClick = { outline = true }, modifier = Modifier.testTag("open-outline")) {
                                 Icon(Icons.AutoMirrored.Outlined.Toc, contentDescription = stringResource(R.string.note_outline))
                             }
@@ -633,7 +651,7 @@ private fun EditorBody(viewModel: NoteEditorViewModel) {
             }
             if (viewModel.mode == EditorMode.Source) {
                 SlashSuggestions(slashMatches) { viewModel.applySlash(it, tableHeader) }
-                FormattingToolbar({ viewModel.applyAction(it, tableHeader) }, countText) {
+                FormattingToolbar({ viewModel.applyAction(it, tableHeader) }, countText, Modifier.foldedAway(cramped)) {
                     if (filesEnv != null && !viewModel.isExternal) {
                         NoteMediaButtons(viewModel::ensureNoteId, viewModel::insertText) { toast(context, it) }
                     }
@@ -661,7 +679,7 @@ private fun EditorBody(viewModel: NoteEditorViewModel) {
             }
             val sourcePane: @Composable (Modifier) -> Unit = { modifier ->
                 Column(modifier) {
-                    TitleField(viewModel)
+                    TitleField(viewModel, cramped)
                     SourceEditor(
                         value = viewModel.source,
                         onValueChange = viewModel::onSourceChange,
@@ -710,14 +728,20 @@ private fun EditorBody(viewModel: NoteEditorViewModel) {
 }
 
 @Composable
-private fun TitleField(viewModel: NoteEditorViewModel) {
+private fun TitleField(viewModel: NoteEditorViewModel, cramped: Boolean) {
+    var focused by remember { mutableStateOf(false) }
     val style = MaterialTheme.typography.headlineSmall.copy(color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.W700)
     BasicTextField(
         value = viewModel.title,
         onValueChange = viewModel::onTitleChange,
         textStyle = style,
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-        modifier = Modifier.fillMaxWidth().padding(start = Space.x5, end = Space.x5, top = Space.x2).testTag("note-title"),
+        modifier = Modifier
+            .foldedAway(cramped && !focused)
+            .onFocusChanged { focused = it.isFocused }
+            .fillMaxWidth()
+            .padding(start = Space.x5, end = Space.x5, top = Space.x2)
+            .testTag("note-title"),
         decorationBox = { inner ->
             Box {
                 if (viewModel.title.text.isEmpty()) Text(stringResource(R.string.note_titleHint), style = style.copy(color = MaterialTheme.colorScheme.onSurfaceVariant))
@@ -769,5 +793,6 @@ private fun rememberCounts(text: String): TextCounts {
     return now ?: later ?: TextCounts(0, text.length)
 }
 
+private val CRAMPED_HEIGHT = 240.dp
 private const val COUNT_NOW_LIMIT = 20_000
 private const val COUNT_DEBOUNCE_MS = 400L

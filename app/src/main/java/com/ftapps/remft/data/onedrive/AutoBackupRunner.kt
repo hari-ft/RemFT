@@ -16,7 +16,9 @@ import com.ftapps.remft.domain.backup.auto.DestinationStatus
 import com.ftapps.remft.domain.backup.auto.PauseRule
 import com.ftapps.remft.domain.backup.auto.Retention
 import com.ftapps.remft.domain.settings.SettingKeys
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
@@ -70,11 +72,15 @@ class AutoBackupRunner(
         if (mirror != null) {
             try {
                 mirror.catchUp(catchUpDeadline)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.warn("autobackup.mirror_catch_up_failed", e)
             }
             try {
                 listOnly = mirror.planForBackup(now)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log.error("autobackup.mirror_check_failed", e)
                 writeStatus(DestinationStatus(now, false, (e as? OneDriveException)?.code ?: OneDriveErrors.MIRROR_CHECK))
@@ -84,8 +90,12 @@ class AutoBackupRunner(
 
         if (stopped()) return AutoBackupOutcome.Busy
 
+        val zip = File(scratch, name)
         val built = try {
-            builder.build(File(scratch, name), now, listOnly)
+            builder.build(zip, now, listOnly)
+        } catch (e: CancellationException) {
+            discard(zip)
+            throw e
         } catch (e: Exception) {
             log.error("autobackup.build_failed", e)
             writeStatus(DestinationStatus(now, false, OneDriveErrors.BUILD))
@@ -93,18 +103,22 @@ class AutoBackupRunner(
         }
 
         val keepDays = Retention.keepDays(store.get(SettingKeys.AutoBackupKeepDays.name))
-        val delivered = try {
-            if (stopped()) return AutoBackupOutcome.Busy
-            deliver(built.zip, name, keepDays, now)
+        return try {
+            when {
+                stopped() -> AutoBackupOutcome.Busy
+                deliver(built.zip, name, keepDays, now) -> withContext(NonCancellable) { recordDelivered(now, size, built.unavailable) }
+                else -> AutoBackupOutcome.Failed
+            }
         } finally {
-            withContext(Dispatchers.IO) { runCatching { FileOps.deleteFileIfExists(built.zip) } }
+            discard(built.zip)
         }
-        if (!delivered) return AutoBackupOutcome.Failed
+    }
+
+    private suspend fun recordDelivered(now: Instant, size: BackupDataSize?, unavailable: List<String>): AutoBackupOutcome {
         store.set(SettingKeys.AutoBackupLastOk.name, UtcText.format(now))
         if (size != null) store.set(SettingKeys.AutoBackupLastSize.name, size.encode())
         store.remove(SettingKeys.AutoBackupDropAccepted.name)
         runCatching { onSuccess(now) }.onFailure { log.warn("autobackup.record_failed", it) }
-        val unavailable = built.unavailable
         return if (unavailable.isEmpty()) {
             store.remove(SettingKeys.AutoBackupUnavailable.name)
             AutoBackupOutcome.Done
@@ -113,6 +127,10 @@ class AutoBackupRunner(
             store.set(SettingKeys.AutoBackupUnavailable.name, unavailable.size.toString())
             AutoBackupOutcome.Incomplete
         }
+    }
+
+    private suspend fun discard(zip: File) {
+        withContext(NonCancellable + Dispatchers.IO) { runCatching { FileOps.deleteFileIfExists(zip) } }
     }
 
     private suspend fun stopped(): Boolean {
@@ -144,6 +162,8 @@ class AutoBackupRunner(
     private suspend fun deliver(zip: File, name: String, keepDays: Int, now: Instant): Boolean {
         try {
             destination.upload(zip, name)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             log.error("autobackup.upload_failed", e)
             writeStatus(DestinationStatus(now, false, (e as? OneDriveException)?.code ?: OneDriveErrors.UPLOAD))
@@ -161,7 +181,7 @@ class AutoBackupRunner(
             log.warn("autobackup.prune_failed", e, mapOf("destination" to destination.id))
         }
         log.info("autobackup.done", mapOf("destination" to destination.id, "pruned" to pruned))
-        writeStatus(DestinationStatus(now, true))
+        withContext(NonCancellable) { writeStatus(DestinationStatus(now, true)) }
         return true
     }
 

@@ -1,12 +1,17 @@
 package com.ftapps.remft.ui.files
 
+import android.content.Context
+import android.net.Uri
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.core.content.FileProvider
 import com.ftapps.remft.data.alarm.AppLogs
 import com.ftapps.remft.data.bin.RecycleBin
 import com.ftapps.remft.data.files.AttachmentStore
 import com.ftapps.remft.data.files.AttachmentTooLarge
 import com.ftapps.remft.data.files.FilesRepository
 import com.ftapps.remft.data.files.MimeTypes
+import com.ftapps.remft.data.files.OneDriveNames
+import com.ftapps.remft.data.onedrive.OneDriveSync
 import com.ftapps.remft.data.prefs.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +26,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 import java.io.InputStream
 import java.time.Clock
 import java.util.concurrent.atomic.AtomicLong
@@ -70,6 +76,17 @@ class UploadCenter(
 
     suspend fun uploadAll(target: UploadTarget, picks: List<PickedFile>): List<String> =
         startAll(target, picks, wantsLink = false).mapNotNull { await(it) }
+
+    suspend fun uploadLinked(target: UploadTarget, picks: List<PickedFile>, onEach: (localId: Long, pick: PickedFile, fileId: String?) -> Unit) {
+        val localIds = startAll(target, picks, wantsLink = true)
+        try {
+            localIds.forEachIndexed { index, localId -> onEach(localId, picks[index], await(localId, claimLink = true)) }
+        } finally {
+            links.update { it.copy(waiting = it.waiting - localIds.toSet()) }
+        }
+    }
+
+    fun enqueueAll(target: UploadTarget, picks: List<PickedFile>): List<Long> = startAll(target, picks, wantsLink = false)
 
     suspend fun retry(localId: Long): String? {
         if (state.value.none { it.localId == localId }) return null
@@ -182,6 +199,10 @@ class FilesEnvironment(
     val requests: FileRequests = FileRequests(),
     val clock: Clock = Clock.systemDefaultZone(),
     val pickOverride: (suspend (AttachSource) -> List<PickedFile>)? = null,
+    val oneDriveNames: OneDriveNames? = null,
+    val deviceSaver: DeviceSaver? = null,
+    val oneDriveSync: OneDriveSync? = null,
+    val uriForFile: (Context, String, File) -> Uri = { context, authority, file -> FileProvider.getUriForFile(context, authority, file) },
 )
 
 val LocalFilesEnvironment = staticCompositionLocalOf<FilesEnvironment?> { null }

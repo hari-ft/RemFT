@@ -71,8 +71,12 @@ object BackupZipWriter {
                 files = entries,
                 unavailable = unavailable,
             )
-            addText(zip, BackupFormat.MANIFEST_NAME, manifest.toPrettyJson())
-            if (settings != null) addText(zip, BackupFormat.SETTINGS_NAME, BackupSettings.encode(settings))
+            val manifestBytes = manifest.encode().toByteArray(Charsets.UTF_8)
+            if (manifestBytes.size > BackupFormat.MAX_MANIFEST_BYTES) throw IOException("Too many files for one backup")
+            addBytes(zip, BackupFormat.MANIFEST_NAME, manifestBytes)
+            if (settings != null) {
+                addBytes(zip, BackupFormat.SETTINGS_NAME, BackupSettings.encode(settings).toByteArray(Charsets.UTF_8))
+            }
             zip.putNextEntry(ZipEntry(BackupFormat.DB_NAME).apply { time = now.toEpochMilli() })
             dbSnapshot.inputStream().use { it.copyTo(zip, 64 * 1024) }
             zip.closeEntry()
@@ -122,9 +126,9 @@ object BackupZipWriter {
         return size to FileOps.hex(digest.digest())
     }
 
-    private fun addText(zip: ZipOutputStream, name: String, text: String) {
+    private fun addBytes(zip: ZipOutputStream, name: String, bytes: ByteArray) {
         zip.putNextEntry(ZipEntry(name))
-        zip.write(text.toByteArray(Charsets.UTF_8))
+        zip.write(bytes)
         zip.closeEntry()
     }
 }

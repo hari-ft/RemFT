@@ -14,6 +14,10 @@ val RepeatWeekdays: List<String> = listOf("MO", "TU", "WE", "TH", "FR", "SA", "S
 
 const val MaxOccurrences: Int = 400
 
+private const val SeasonBasis = "season"
+
+private const val CompletionSeasonBasis = "completionSeason"
+
 enum class RepeatFreq(val wire: String) {
     Daily("daily"),
     Weekly("weekly"),
@@ -95,6 +99,7 @@ data class RepeatRule(
     val byMonth: List<Int> = emptyList(),
     val end: RepeatEnd = RepeatEnd.Never,
     val basis: RepeatBasis = RepeatBasis.Calendar,
+    val season: RepeatSeason? = null,
 ) {
     val isAfterCompletion: Boolean get() = basis == RepeatBasis.Completion
 
@@ -105,7 +110,12 @@ data class RepeatRule(
         if (byMonthDay.isNotEmpty()) put("byMonthDay", buildJsonArray { byMonthDay.forEach { add(JsonPrimitive(it)) } })
         if (byMonth.isNotEmpty()) put("byMonth", buildJsonArray { byMonth.forEach { add(JsonPrimitive(it)) } })
         put("end", end.toJson())
-        if (isAfterCompletion) put("basis", "completion")
+        when {
+            season == null -> if (isAfterCompletion) put("basis", "completion")
+            isAfterCompletion -> put("basis", CompletionSeasonBasis)
+            else -> put("basis", SeasonBasis)
+        }
+        if (season != null) put("season", season.toJson())
     }
 
     fun toJsonString(): String = RepeatJson.encodeToString(JsonElement.serializer(), toJson())
@@ -119,7 +129,14 @@ data class RepeatRule(
                 rawBasis == null || rawBasis is JsonNull -> RepeatBasis.Calendar
                 rawBasis.stringOrNull() == "calendar" -> RepeatBasis.Calendar
                 rawBasis.stringOrNull() == "completion" -> RepeatBasis.Completion
+                rawBasis.stringOrNull() == SeasonBasis -> RepeatBasis.Calendar
+                rawBasis.stringOrNull() == CompletionSeasonBasis -> RepeatBasis.Completion
                 else -> return null
+            }
+            val season = if (rawBasis.stringOrNull() in setOf(SeasonBasis, CompletionSeasonBasis)) {
+                RepeatSeason.fromJson(value["season"]) ?: return null
+            } else {
+                null
             }
             val interval = value["interval"].intOrNull()
             val weekdays = value["byWeekday"].listOrEmpty() ?: return null
@@ -133,6 +150,7 @@ data class RepeatRule(
                 byMonth = months.mapNotNull { it.intOrNull() },
                 end = RepeatEnd.fromJson(value["end"]),
                 basis = basis,
+                season = season,
             )
         }
 

@@ -89,6 +89,24 @@ class MermaidParseTest {
     }
 
     @Test
+    fun quoteMarksAroundALabelAreNotPartOfIt() {
+        val f = flow("flowchart TD\n A[\"Start here\"] -->|\"yes\"| B(\"Go (now)\")\n B --> C[say \"hi\"]")
+        assertEquals("Start here", f.nodeById("A")!!.label)
+        assertEquals("Go (now)", f.nodeById("B")!!.label)
+        assertEquals("say \"hi\"", f.nodeById("C")!!.label)
+        assertEquals("yes", f.edges.first().label)
+    }
+
+    @Test
+    fun aLabelGivenAfterTheFirstMentionIsUsed() {
+        val f = flow("flowchart TD\n A --> B\n A[Start]\n B{Done?}\n A[Later] --> B")
+        assertEquals("Start", f.nodeById("A")!!.label)
+        assertEquals("Done?", f.nodeById("B")!!.label)
+        assertEquals(MermaidShape.Diamond, f.nodeById("B")!!.shape)
+        assertEquals(listOf("A", "B"), f.nodes.map { it.id })
+    }
+
+    @Test
     fun windowsLineEndings() {
         val f = flow("flowchart TD\r\n A --> B\r\n")
         assertEquals(listOf("A", "B"), f.nodes.map { it.id })

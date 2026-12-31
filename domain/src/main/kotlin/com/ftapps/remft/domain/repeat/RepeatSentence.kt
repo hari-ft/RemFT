@@ -5,6 +5,7 @@ import com.ftapps.remft.domain.text.fill
 import com.ftapps.remft.domain.time.DateFormats
 import java.time.LocalDate
 import java.time.Month
+import java.time.MonthDay
 import java.time.format.TextStyle
 import java.util.Locale
 
@@ -37,11 +38,12 @@ class RepeatSentence(private val strings: RepeatStrings) {
     private val locale = Locale.ENGLISH
 
     fun sentence(rule: RepeatRule, dateFormat: DateFormatId, anchor: String? = null): String {
-        val head = if (rule.isAfterCompletion) {
+        val rhythm = if (rule.isAfterCompletion) {
             afterCompletion(rule)
         } else {
             calendar(rule, anchor?.let { runCatching { LocalDate.parse(it) }.getOrNull() })
         }
+        val head = inSeason(rule, rhythm)
         val end = end(rule, dateFormat)
         return if (end.isEmpty()) head else "$head · $end"
     }
@@ -90,6 +92,32 @@ class RepeatSentence(private val strings: RepeatStrings) {
 
     private fun monthShort(month: Int): String = Month.of(month).getDisplayName(TextStyle.SHORT, locale)
 
+    fun monthDay(day: MonthDay): String = "${day.dayOfMonth} ${monthShort(day.monthValue)}"
+
+    fun monthNames(months: Collection<Int>): String = months.sorted().joinToString(", ") { monthShort(it) }
+
+    fun days(rule: RepeatRule, anchor: LocalDate): String = when (rule.freq) {
+        RepeatFreq.Daily -> ""
+        RepeatFreq.Weekly -> weekdayList(rule.byWeekday.ifEmpty { listOf(WeekdayPick(RepeatDays.weekdayCode(anchor))) })
+        RepeatFreq.Monthly -> daysInMonths(monthSelector(rule, anchor), rule.byMonth)
+        RepeatFreq.Yearly -> {
+            val months = rule.byMonth.ifEmpty { listOf(anchor.monthValue) }
+            val day = rule.byMonthDay.singleOrNull()
+            if (months.size == 1 && rule.byWeekday.isEmpty() && day != null && day > 0) {
+                "$day ${monthName(months.single())}"
+            } else {
+                daysInMonths(monthSelector(rule, anchor), months)
+            }
+        }
+    }
+
+    private fun daysInMonths(days: String, months: List<Int>): String = if (months.isEmpty()) days else "$days · ${monthNames(months)}"
+
+    private fun inSeason(rule: RepeatRule, sentence: String): String {
+        val season = rule.season ?: return sentence
+        return t(RepeatString.PatternSeason, "rule" to sentence, "from" to monthDay(season.from), "to" to monthDay(season.to))
+    }
+
     private fun calendar(rule: RepeatRule, anchor: LocalDate?): String {
         val rhythm = frequency(rule)
         return when (rule.freq) {
@@ -102,6 +130,7 @@ class RepeatSentence(private val strings: RepeatStrings) {
             }
             RepeatFreq.Monthly -> {
                 val sentence = on(rhythm, monthSelector(rule, anchor))
+                if (rule.season != null && rule.byMonth.isEmpty()) return sentence
                 val cycle = Recurrence.cycleMonths(rule, anchor?.monthValue) ?: return sentence
                 t(RepeatString.PatternCycle, "rule" to sentence, "months" to cycle.joinToString(", ") { monthShort(it) })
             }

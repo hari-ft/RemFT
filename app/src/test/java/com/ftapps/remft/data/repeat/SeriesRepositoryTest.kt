@@ -114,7 +114,7 @@ class SeriesRepositoryTest {
     }
 
     private fun bin(): RecycleBin =
-        RecycleBin({ t.holder.db }, t.settings, t.attachments, { t.identity.resolve().workspaceId })
+        RecycleBin(t.holder, t.settings, t.attachments, { t.identity.resolve().workspaceId })
 
     private fun table(name: String): List<Map<String, String?>> = t.query("SELECT * FROM $name ORDER BY 1, 2")
 
@@ -193,6 +193,19 @@ class SeriesRepositoryTest {
         assertEquals("Water the plants", rows.first { it["id"] == id }["title"])
         assertTrue(rows.filter { it["id"] != id }.all { it["title"] == "Feed the cat" && it["title_fold"] == "feed the cat" })
         assertTrue(t.query("SELECT template_json FROM task_series").single()["template_json"]!!.contains("Feed the cat"))
+    }
+
+    @Test
+    fun turningUrgentOnForSeveralMakesEachOfThemRingUntilAnswered() = runBlocking {
+        for (scope in listOf(EditScope.Future, EditScope.All)) {
+            val (id, _) = startSeries(weekly)
+            t.repository.update(id, TaskPatch(isUrgent = true), scope)
+            val seriesId = t.query("SELECT series_id FROM tasks WHERE id = '$id'").single()["series_id"]!!
+            val rows = occurrences(seriesId)
+            assertTrue(scope.wire, rows.size > 1)
+            assertTrue(scope.wire, rows.all { it["is_urgent"] == "1" && it["requires_acknowledgement"] == "1" })
+            assertTrue(scope.wire, t.series.byId(seriesId)!!.template.requiresAcknowledgement)
+        }
     }
 
     @Test

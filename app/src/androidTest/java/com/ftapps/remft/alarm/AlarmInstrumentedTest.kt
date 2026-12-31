@@ -55,8 +55,8 @@ class AlarmInstrumentedTest {
         val settings = SettingsStore(PreferenceDataStoreFactory.create(scope = scope) { File(dir, "s.preferences_pb") })
         holder = DatabaseHolder(context, File(dir, "remft.sqlite"))
         val identity = LocalIdentityRepository({ holder.db.identityDao() }, settings)
-        tasks = TasksRepository({ holder.db }, identity, settings, LiveZoneClock, File(dir, "files"))
-        env = AlarmEnvironment(context, { holder.db }, identity, settings, tasks, LiveZoneClock, filesDir = dir, scope = scope)
+        tasks = TasksRepository(holder, identity, settings, LiveZoneClock, File(dir, "files"))
+        env = AlarmEnvironment(context, holder, identity, settings, tasks, LiveZoneClock, filesDir = dir, scope = scope)
         AlarmRuntime.install(env)
     }
 

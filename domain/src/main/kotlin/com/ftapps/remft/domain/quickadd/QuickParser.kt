@@ -1,8 +1,10 @@
 package com.ftapps.remft.domain.quickadd
 
 import com.ftapps.remft.domain.Fold
+import com.ftapps.remft.domain.repeat.RepeatSeason
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.MonthDay
 import java.time.YearMonth
 
 internal class QuickParser(private val text: String, private val o: QuickParseOptions) {
@@ -14,6 +16,12 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
 
     private class DateHit(val day: LocalDate, val len: Int, val weekdayToday: Boolean = false)
 
+    private class DateParts(val day: Int, val month: Int, val year: Int?, val len: Int)
+
+    private class DateRange(val season: RepeatSeason?, val start: LocalDate?, val end: LocalDate?) {
+        fun fits(rule: QuickRepeatRule): Boolean = rule.takesDateRange || (season == null && start == null)
+    }
+
     private class Cand(
         val kind: QuickTokenKind,
         val len: Int,
@@ -22,6 +30,7 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
         val minute: Int? = null,
         val rule: QuickRepeatRule? = null,
         val priority: String? = null,
+        val range: DateRange? = null,
     )
 
     private enum class TimeShape { Bare, Colon, AmPm }
@@ -96,14 +105,21 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
         addAll(weekdayDates(i, keyworded))
     }
 
-    private fun numericDate(i: Int): DateHit? {
+    private fun numericDate(i: Int): DateHit? = if (meansNonStop(i)) null else numericParts(i)?.let(::hit)
+
+    private fun meansNonStop(i: Int): Boolean = n(i) == "24/7" && (i == 0 || n(i - 1) !in dueKeywords)
+
+    private fun namedDates(i: Int): List<DateHit> = namedParts(i).mapNotNull(::hit)
+
+    private fun hit(parts: DateParts): DateHit? = resolve(parts.day, parts.month, parts.year)?.let { DateHit(it, parts.len) }
+
+    private fun numericParts(i: Int): DateParts? {
         val word = n(i)
         if (word.isEmpty()) return null
         val iso = isoPattern.matchEntire(word)
         if (iso != null) {
             val g = iso.groupValues
-            val day = resolve(g[3].toInt(), g[2].toInt(), g[1].toInt())
-            return day?.let { DateHit(it, 1) }
+            return DateParts(g[3].toInt(), g[2].toInt(), g[1].toInt(), 1)
         }
         val m = numericPattern.matchEntire(word) ?: return null
         val first = m.groupValues[1]
@@ -112,20 +128,20 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
         val yearText = m.groups[4]?.value
         if (yearText != null && !word.contains("$sep$yearText")) return null
         if (yearText == null && first.length < 2 && second.length < 2) return null
+        if (yearText == null && n(i + 1) in amountUnits) return null
         val a = first.toInt()
         val c = second.toInt()
         val year = yearText?.let { if (it.length == 2) it.toInt() + 2000 else it.toInt() }
-        val day = when {
-            sep == "." -> resolve(a, c, year)
-            a > 12 && c <= 12 -> resolve(a, c, year)
-            c > 12 && a <= 12 -> resolve(c, a, year)
-            o.monthFirstSlash -> resolve(c, a, year)
-            else -> resolve(a, c, year)
-        } ?: return null
-        return DateHit(day, 1)
+        val monthFirst = when {
+            sep == "." -> false
+            a > 12 && c <= 12 -> false
+            c > 12 && a <= 12 -> true
+            else -> o.monthFirstSlash
+        }
+        return if (monthFirst) DateParts(c, a, year, 1) else DateParts(a, c, year, 1)
     }
 
-    private fun namedDates(i: Int): List<DateHit> = buildList {
+    private fun namedParts(i: Int): List<DateParts> = buildList {
         val d = dayNum(i)
         if (d != null) {
             var at = i + 1
@@ -133,8 +149,7 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
             val month = month(at)
             if (month != null) {
                 val year = year(at + 1)
-                val day = resolve(d, month, year)
-                if (day != null) add(DateHit(day, at - i + 1 + if (year != null) 1 else 0))
+                add(DateParts(d, month, year, at - i + 1 + if (year != null) 1 else 0))
             }
         }
         val month = month(i)
@@ -142,11 +157,57 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
             val day2 = dayNum(i + 1)
             if (day2 != null) {
                 val year = year(i + 2)
-                val day = resolve(day2, month, year)
-                if (day != null) add(DateHit(day, if (year != null) 3 else 2))
+                add(DateParts(day2, month, year, if (year != null) 3 else 2))
             }
         }
     }
+
+    private fun ranges(i: Int): List<Cand> {
+        val open = n(i)
+        val lead = if (open == "from" || open == "between") 1 else 0
+        for (from in datePartsAt(i + lead)) {
+            val joint = i + lead + from.len
+            val joined = if (open == "between") n(joint) == "and" else n(joint) in rangeJoints || words.getOrNull(joint)?.raw in rangeDashes
+            if (!joined) continue
+            for (to in datePartsAt(joint + 1)) {
+                val end = joint + 1 + to.len
+                val yearly = yearlyWords(end)
+                val range = rangeOf(from, to, yearly > 0) ?: continue
+                return listOf(Cand(QuickTokenKind.Repeat, end + yearly - i, range = range))
+            }
+        }
+        return emptyList()
+    }
+
+    private fun lastDays(i: Int): List<Cand> {
+        if (n(i) !in lastDayKeywords) return emptyList()
+        return dates(i + 1, keyworded = true).map { hit ->
+            Cand(QuickTokenKind.Repeat, 1 + hit.len, date = hit, range = DateRange(null, null, hit.day))
+        }
+    }
+
+    private fun datePartsAt(i: Int): List<DateParts> = listOfNotNull(numericParts(i)) + namedParts(i)
+
+    private fun yearlyWords(i: Int): Int {
+        val at = if (n(i) == "in" || n(i) == "of") i + 1 else i
+        return when {
+            (n(at) == "every" || n(at) == "each") && n(at + 1) == "year" -> at - i + 2
+            n(i) == "yearly" || n(i) == "annually" -> 1
+            else -> 0
+        }
+    }
+
+    private fun rangeOf(from: DateParts, to: DateParts, everyYear: Boolean): DateRange? {
+        val first = monthDay(from) ?: return null
+        val last = monthDay(to) ?: return null
+        if (everyYear || (from.year == null && to.year == null)) return DateRange(RepeatSeason(first, last), null, null)
+        val start = first.atYear(from.year ?: if (first <= last) to.year!! else to.year!! - 1)
+        val end = last.atYear(to.year ?: if (first <= last) start.year else start.year + 1)
+        if (end < start || end < today) return null
+        return DateRange(null, start, end)
+    }
+
+    private fun monthDay(parts: DateParts): MonthDay? = runCatching { MonthDay.of(parts.month, parts.day) }.getOrNull()
 
     private fun relative(i: Int): List<DateHit> {
         val out = mutableListOf<DateHit>()
@@ -436,10 +497,20 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
         return listOf(Cand(QuickTokenKind.Priority, 1, priority = priority))
     }
 
-    fun run(): QuickParse {
+    private class Scan(val consumed: Array<QuickTokenKind?>, val placed: List<Placed>) {
+        val range: Placed? = placed.firstOrNull { it.cand.range != null }
+        val rangeFits: Boolean
+            get() {
+                val dates = range?.cand?.range ?: return true
+                return placed.any { it.cand.rule?.let(dates::fits) == true }
+            }
+    }
+
+    private fun scan(rangesAt: (Int) -> List<Cand>): Scan {
         val consumed = arrayOfNulls<QuickTokenKind>(words.size)
         val placed = mutableListOf<Placed>()
         val filled = mutableSetOf<QuickTokenKind>()
+        var ranged = false
 
         fun keyOf(kind: QuickTokenKind, from: Int, len: Int): String {
             val src = unifyApostrophes(text.substring(words[from].start, words[from + len - 1].end))
@@ -448,8 +519,10 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
 
         var i = 0
         while (i < words.size) {
-            val cands = (repeats(i) + schedule(i) + times(i) + marks(i))
-                .filter { i + it.len <= words.size && it.kind !in filled && it.kind in o.kinds }
+            val open = (repeats(i) + schedule(i) + times(i) + marks(i)).filter { it.kind !in filled }
+            val spans: List<Cand> = if (ranged) emptyList() else rangesAt(i)
+            val cands = (spans + open)
+                .filter { i + it.len <= words.size && it.kind in o.kinds }
             if (cands.isEmpty()) {
                 i += 1
                 continue
@@ -465,9 +538,19 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
             val end = words[i + best.len - 1].end
             placed.add(Placed(QuickToken(best.kind, start, end, key, text.substring(start, end)), best))
             for (k in i until i + best.len) consumed[k] = best.kind
-            filled.add(best.kind)
+            if (best.range != null) ranged = true else filled.add(best.kind)
             i += best.len
         }
+        return Scan(consumed, placed)
+    }
+
+    fun run(): QuickParse {
+        val scan = scan { ranges(it) + lastDays(it) }.takeIf { it.rangeFits }
+            ?: scan(::lastDays).takeIf { it.rangeFits }
+            ?: scan { emptyList() }
+        val consumed = scan.consumed
+        val placed = scan.placed.filter { it.cand.range == null }
+        val range = scan.range?.cand?.range
 
         fun candOf(kind: QuickTokenKind): Cand? = placed.firstOrNull { it.token.kind == kind }?.cand
         fun tokenOf(kind: QuickTokenKind): QuickToken? = placed.firstOrNull { it.token.kind == kind }?.token
@@ -482,10 +565,17 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
             return day.atTime(hour, minute)
         }
 
+        fun dayOf(hit: DateHit): LocalDate =
+            if (timeCand != null && hit.weekdayToday && !at(hit.day).isAfter(o.now)) plusDays(hit.day, 7) else hit.day
+
         var dueAt: LocalDateTime? = null
-        val rule = repeatCand?.rule
+        var repeat: QuickRepeatRule? = null
+        val rule = repeatCand?.rule?.let { base ->
+            val end = scan.range?.cand?.date?.let(::dayOf) ?: range?.end
+            base.copy(season = range?.season, end = if (end == null) base.end else QuickRepeatEnd.Until(end.toString()))
+        }
         if (rule != null) {
-            val anchor = dueCand?.date?.day ?: today
+            val anchor = dueCand?.date?.day ?: listOfNotNull(range?.start, today).max()
             val lateDayOnly = timeCand == null && o.defaultTime == null && QuickDefaultTime.pastMidnight(o.now, o.zone)
             for (day in QuickRepeatDays.firstDays(rule, anchor, 3)) {
                 val candidate = at(day)
@@ -499,15 +589,14 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
                     break
                 }
             }
-            if (dueAt == null) dueAt = at(anchor)
+            val first = dueAt ?: at(anchor)
+            dueAt = first
+            repeat = keepMonthDay(rule, anchor, first.toLocalDate())
         } else if (dueCand != null) {
-            val hit = dueCand.date!!
-            var value = at(hit.day)
-            if (timeCand != null && hit.weekdayToday && !value.isAfter(o.now)) value = at(plusDays(hit.day, 7))
-            dueAt = value
+            dueAt = at(dayOf(dueCand.date!!))
         } else if (timeCand != null) {
-            var value = at(today)
-            if (!value.isAfter(o.now)) value = at(plusDays(today, 1))
+            var value = at(o.selectedDay ?: today)
+            if (o.selectedDay == null && !value.isAfter(o.now)) value = at(plusDays(today, 1))
             dueAt = value
         }
 
@@ -524,7 +613,10 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
             when (p.token.kind) {
                 QuickTokenKind.Due, QuickTokenKind.Time -> Unit
                 QuickTokenKind.Repeat -> chips.add(
-                    QuickChip(QuickTokenKind.Repeat, listOfNotNull(p.token, if (dueToken == null) timeToken else null)),
+                    QuickChip(
+                        QuickTokenKind.Repeat,
+                        listOfNotNull(p.token, scan.range?.token, if (dueToken == null) timeToken else null),
+                    ),
                 )
                 else -> chips.add(QuickChip(p.token.kind, listOf(p.token)))
             }
@@ -536,13 +628,19 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
 
         return QuickParse(
             title = title,
-            tokens = placed.map { it.token },
+            tokens = scan.placed.map { it.token },
             chips = chips,
             dueAt = dueAt,
             dueHasTime = dueAt != null && timeCand != null,
-            repeat = rule,
+            repeat = repeat,
             priority = candOf(QuickTokenKind.Priority)?.priority,
         )
+    }
+
+    private fun keepMonthDay(rule: QuickRepeatRule, start: LocalDate, first: LocalDate): QuickRepeatRule {
+        val followsStart = (rule.freq == QuickRepeatFreq.Monthly || rule.freq == QuickRepeatFreq.Yearly) &&
+            rule.byMonthDay.isEmpty() && rule.byWeekday.isEmpty()
+        return if (followsStart && first.dayOfMonth != start.dayOfMonth) rule.copy(byMonthDay = listOf(start.dayOfMonth)) else rule
     }
 
     companion object {
@@ -607,7 +705,19 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
             "october" to 10, "oct" to 10, "november" to 11, "nov" to 11, "december" to 12, "dec" to 12,
         )
 
-        private val dueKeywords = setOf("due", "by", "deadline", "until", "till")
+        private val rangeJoints = setOf("to", "till", "until", "through")
+        private val rangeDashes = setOf("-", "–", "—")
+
+        private val lastDayKeywords = setOf("until", "till")
+        private val dueKeywords = setOf("due", "by", "deadline") + lastDayKeywords
+
+        private val amountUnits = setOf(
+            "%", "percent", "kg", "kgs", "kilo", "kilos", "g", "gm", "gms", "gram", "grams", "mg", "lb", "lbs", "oz",
+            "l", "ltr", "litre", "litres", "liter", "liters", "ml",
+            "km", "kms", "m", "cm", "mm", "mile", "miles", "inch", "inches", "ft", "feet",
+            "h", "hr", "hrs", "hour", "hours", "min", "mins", "minutes",
+            "lakh", "lakhs", "crore", "crores",
+        )
 
         private val priorityWords = mapOf(
             "p1" to "high", "p2" to "medium", "p3" to "low", "p4" to "none",

@@ -34,4 +34,6 @@ class RestoredDataSettler(
         store.remove(SettingKeys.MirrorReviewSweptAt.name)
         Unit
     }
+
+    override fun applySettings(settings: Map<String, String>) = runBlocking { RestoreSettings.apply(store, settings) }
 }

@@ -1,138 +1,109 @@
 package com.ftapps.remft.ui.repeat
 
-import androidx.annotation.StringRes
-import androidx.compose.foundation.BorderStroke
+import androidx.annotation.PluralsRes
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CalendarToday
-import androidx.compose.material.icons.outlined.EventRepeat
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonColors
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SelectableChipColors
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.ftapps.remft.R
-import com.ftapps.remft.domain.repeat.AfterCompletionUnits
-import com.ftapps.remft.domain.repeat.ClampHint
-import com.ftapps.remft.domain.repeat.EndType
-import com.ftapps.remft.domain.repeat.MonthMode
-import com.ftapps.remft.domain.repeat.RepeatBasis
+import com.ftapps.remft.domain.repeat.Recurrence
 import com.ftapps.remft.domain.repeat.RepeatDays
 import com.ftapps.remft.domain.repeat.RepeatEditor
 import com.ftapps.remft.domain.repeat.RepeatFreq
-import com.ftapps.remft.domain.repeat.RepeatPreset
 import com.ftapps.remft.domain.repeat.RepeatRule
-import com.ftapps.remft.domain.repeat.RepeatString
-import com.ftapps.remft.domain.repeat.RepeatWeekdays
 import com.ftapps.remft.domain.repeat.WeekdayPick
 import com.ftapps.remft.domain.settings.DateFormatId
-import com.ftapps.remft.domain.tasks.DateInput
 import com.ftapps.remft.domain.time.DateFormats
-import com.ftapps.remft.ui.components.MarkedCard
 import com.ftapps.remft.ui.components.RemftBottomSheet
 import com.ftapps.remft.ui.components.RemftFilledButton
 import com.ftapps.remft.ui.components.RemftTextButton
-import com.ftapps.remft.ui.tasks.ChoiceField
-import com.ftapps.remft.ui.tasks.TaskDatePickerDialog
+import com.ftapps.remft.ui.components.stringFilled
 import com.ftapps.remft.ui.theme.MarkedShapes
 import com.ftapps.remft.ui.theme.RemftTheme
 import com.ftapps.remft.ui.theme.Sizes
 import com.ftapps.remft.ui.theme.Space
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.Month
-import java.time.format.TextStyle
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RepeatEditorSheet(
-    anchor: LocalDate,
+    timing: RepeatTiming,
     initial: RepeatRule?,
     format: DateFormatId,
-    today: LocalDate,
+    now: LocalDateTime,
     onDismiss: () -> Unit,
-    onSave: (RepeatRule) -> Unit,
+    onSave: (RepeatChoice) -> Unit,
     previewFrom: LocalDate? = null,
     onTurnOff: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val form = rememberRepeatForm(timing, initial, now)
     RemftBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         modifier = Modifier.testTag("repeat-sheet"),
     ) {
-        RepeatEditorContent(anchor, initial, format, today, onDismiss, onSave, previewFrom, onTurnOff)
+        RepeatEditorContent(timing, initial, format, now, onDismiss, onSave, previewFrom, onTurnOff, form)
     }
 }
 
 @Composable
+private fun rememberRepeatForm(timing: RepeatTiming, initial: RepeatRule?, now: LocalDateTime): RepeatForm =
+    rememberSaveable(timing, initial, saver = RepeatForm.Saver) { RepeatForm.open(timing, initial, now) }
+
+@Composable
 fun RepeatEditorContent(
-    anchor: LocalDate,
+    timing: RepeatTiming,
     initial: RepeatRule?,
     format: DateFormatId,
-    today: LocalDate,
+    now: LocalDateTime,
     onCancel: () -> Unit,
-    onSave: (RepeatRule) -> Unit,
+    onSave: (RepeatChoice) -> Unit,
     previewFrom: LocalDate? = null,
     onTurnOff: (() -> Unit)? = null,
+    form: RepeatForm = rememberRepeatForm(timing, initial, now),
 ) {
-    var editor by remember(anchor, initial) { mutableStateOf(RepeatEditor.open(anchor, initial)) }
+    val today = now.toLocalDate()
+    var editor by form::editor
     val sentence = rememberRepeatSentence()
-    val numberErrors = remember(anchor, initial) { NumberFieldErrors() }
-    val valid = editor.isValid(previewFrom) && !numberErrors.any
+    val numberErrors = remember(timing, initial) { NumberFieldErrors() }
+    val valid = remember(editor, previewFrom) { editor.isValid(previewFrom) } && !numberErrors.any
     CompositionLocalProvider(LocalNumberFieldErrors provides numberErrors) {
         Column(Modifier.fillMaxWidth().imePadding()) {
             Column(
@@ -147,32 +118,18 @@ fun RepeatEditorContent(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.semantics { heading() },
                 )
-                Spacer(Modifier.height(Space.x4))
-                BasisSwitch(editor.basis) { editor = editor.copy(basis = it) }
                 Spacer(Modifier.height(Space.x3))
-                if (editor.isAfter) {
-                    AfterBody(editor, format, today) { editor = it }
-                } else {
-                    CalendarBody(editor, format, previewFrom) { editor = it }
-                }
-                Spacer(Modifier.height(Space.x2))
-                SentenceBanner(
-                    sentence.sentence(editor.rule, format, if (editor.isAfter) null else RepeatDays.key(anchor)),
-                    Modifier.testTag("repeat-sentence"),
+                SummaryCard(
+                    sentence = sentence.sentence(editor.rule, format, if (editor.isAfter) null else RepeatDays.key(editor.anchor)),
+                    rings = ringsText(RepeatTiming.ringTimes(form.time, form.remindBefore, timing.isUrgent), format),
+                    next = nextTexts(editor, format, today, previewFrom),
                 )
-                Spacer(Modifier.height(Space.x2))
-                AdvancedToggle(editor.advanced) { editor = editor.copy(advanced = it) }
-                if (editor.advanced) {
-                    if (!editor.isAfter) {
-                        NumberField(
-                            value = editor.interval,
-                            label = stringResource(R.string.repeat_intervalLabel),
-                            tag = "repeat-interval",
-                            onValue = { editor = editor.withInterval(it) },
-                        )
-                        FreqFields(editor, sentence::weekdayName) { editor = it }
-                    }
-                    EndFields(editor, format, today) { editor = it }
+                Spacer(Modifier.height(Space.x3))
+                EveryFields(editor) { editor = it }
+                Spacer(Modifier.height(Space.x4))
+                RepeatRows(form, timing, sentence, format, today) {
+                    form.time = it
+                    editor = editor.copy(anchor = timing.startAt(it, now).toLocalDate())
                 }
                 Spacer(Modifier.height(Space.x2))
             }
@@ -196,7 +153,7 @@ fun RepeatEditorContent(
                 Spacer(Modifier.width(Space.x2))
                 RemftFilledButton(
                     stringResource(R.string.common_save),
-                    onClick = { onSave(editor.rule) },
+                    onClick = { onSave(RepeatChoice(editor.rule, form.time, form.remindBefore)) },
                     enabled = valid,
                     modifier = Modifier.testTag("repeat-save"),
                 )
@@ -205,468 +162,134 @@ fun RepeatEditorContent(
     }
 }
 
-private class NumberFieldErrors {
-    private val bad = mutableStateMapOf<String, Boolean>()
+private val UnitOptions = listOf(
+    Segment(RepeatFreq.Daily, R.string.repeat_freq_day, "repeat-preset-daily"),
+    Segment(RepeatFreq.Weekly, R.string.repeat_freq_week, "repeat-preset-weekly"),
+    Segment(RepeatFreq.Monthly, R.string.repeat_freq_month, "repeat-preset-monthly"),
+    Segment(RepeatFreq.Yearly, R.string.repeat_freq_year, "repeat-preset-yearly"),
+)
 
-    val any: Boolean get() = bad.values.any { it }
-
-    fun report(tag: String, invalid: Boolean) {
-        if (bad[tag] != invalid) bad[tag] = invalid
-    }
+@PluralsRes
+private fun unitLabel(freq: RepeatFreq): Int = when (freq) {
+    RepeatFreq.Daily -> R.plurals.repeat_unit_day
+    RepeatFreq.Weekly -> R.plurals.repeat_unit_week
+    RepeatFreq.Monthly -> R.plurals.repeat_unit_month
+    RepeatFreq.Yearly -> R.plurals.repeat_unit_year
 }
 
-private val LocalNumberFieldErrors = staticCompositionLocalOf<NumberFieldErrors?> { null }
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BasisSwitch(basis: RepeatBasis, onChange: (RepeatBasis) -> Unit) {
-    val options = listOf(
-        RepeatBasis.Calendar to stringResource(R.string.repeat_basis_calendar),
-        RepeatBasis.Completion to stringResource(R.string.repeat_basis_completion),
+private fun EveryFields(editor: RepeatEditor, onChange: (RepeatEditor) -> Unit) {
+    val label = stringResource(if (editor.isAfter) R.string.repeat_after_intervalLabel else R.string.repeat_intervalLabel)
+    NumberRow(
+        before = label,
+        value = editor.every,
+        after = pluralStringResource(unitLabel(editor.unit), editor.every),
+        label = label,
+        tag = "repeat-interval",
+        onValue = { onChange(editor.withEvery(it)) },
     )
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        options.forEachIndexed { index, (value, label) ->
-            SegmentedButton(
-                selected = basis == value,
-                onClick = { onChange(value) },
-                shape = SegmentedButtonDefaults.itemShape(index, options.size),
-                colors = repeatSegmentColors(),
-                modifier = Modifier.heightIn(min = Sizes.touchTarget).testTag(if (value == RepeatBasis.Calendar) "repeat-basis-calendar" else "repeat-basis-completion"),
-            ) { Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center) }
-        }
-    }
-}
-
-@Composable
-private fun Label(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(bottom = Space.x2).semantics { heading() },
-    )
-}
-
-@StringRes
-private fun presetLabel(preset: RepeatPreset): Int = when (preset) {
-    RepeatPreset.Daily -> R.string.repeat_preset_daily
-    RepeatPreset.Weekly -> R.string.repeat_preset_weekly
-    RepeatPreset.Weekdays -> R.string.repeat_preset_weekdays
-    RepeatPreset.Monthly -> R.string.repeat_preset_monthly
-    RepeatPreset.Quarterly -> R.string.repeat_preset_quarterly
-    RepeatPreset.HalfYearly -> R.string.repeat_preset_halfYearly
-    RepeatPreset.Yearly -> R.string.repeat_preset_yearly
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun CalendarBody(editor: RepeatEditor, format: DateFormatId, previewFrom: LocalDate?, onChange: (RepeatEditor) -> Unit) {
-    Label(stringResource(R.string.repeat_presets))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.x2), verticalArrangement = Arrangement.spacedBy(Space.x1)) {
-        RepeatPreset.entries.forEach { preset ->
-            FilterChip(
-                selected = editor.activePreset == preset,
-                onClick = { onChange(editor.applyPreset(preset)) },
-                label = { Text(stringResource(presetLabel(preset)), style = MaterialTheme.typography.labelLarge) },
-                shape = MarkedShapes.pill,
-                colors = repeatChipColors(),
-                border = repeatChipBorder(editor.activePreset == preset),
-                modifier = Modifier.heightIn(min = 48.dp).testTag("repeat-preset-${preset.key}"),
-            )
-        }
-    }
-    DayPicker(editor, onChange)
     Spacer(Modifier.height(Space.x2))
-    PreviewCard(stringResource(R.string.repeat_next5), editor.preview(previewFrom), format, "repeat-preview")
-}
-
-@Composable
-private fun PreviewCard(title: String, days: List<String>, format: DateFormatId, tag: String) {
-    MarkedCard(Modifier.fillMaxWidth().testTag(tag), color = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.padding(horizontal = Space.x4, vertical = Space.x3)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.EventRepeat, contentDescription = null, tint = RemftTheme.colors.repeat.color, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(Space.x2))
-                Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Spacer(Modifier.height(Space.x2))
-            days.forEach { day ->
-                val date = LocalDate.parse(day)
-                Text(
-                    DateFormats.date(date.atStartOfDay(), format),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(vertical = 2.dp).testTag("$tag-$day"),
-                )
-            }
-            if (days.isEmpty()) {
-                Text(
-                    stringResource(R.string.repeat_noUpcoming),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-private fun monthName(month: Int): String = Month.of(month).getDisplayName(TextStyle.FULL, Locale.ENGLISH)
-
-private fun monthShort(month: Int): String = Month.of(month).getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
-
-@Composable
-private fun DayPicker(editor: RepeatEditor, onChange: (RepeatEditor) -> Unit) {
-    val monthly = editor.freq == RepeatFreq.Monthly
-    val yearly = editor.freq == RepeatFreq.Yearly
-    if (!monthly && !yearly) return
-    val byDay = editor.monthMode == MonthMode.MonthDay
-    val cycled = monthly && editor.interval == 1 && editor.step > 1
-    if (!byDay && !yearly && !cycled) return
-    val lastDayText = stringResource(R.string.repeat_on_lastDay)
-    Spacer(Modifier.height(Space.x3))
-    Row(horizontalArrangement = Arrangement.spacedBy(Space.x3), modifier = Modifier.fillMaxWidth()) {
-        if (byDay) {
-            ChoiceField(
-                label = stringResource(R.string.repeat_monthDayLabel),
-                selected = editor.monthDayChoice,
-                options = (1..31).toList() + listOf(-1),
-                onSelect = { onChange(editor.withMonthDayChoice(it)) },
-                tag = "repeat-month-day",
-                modifier = Modifier.weight(1f),
-            ) { Text(if (it == -1) lastDayText else it.toString()) }
-        }
-        if (yearly) {
-            ChoiceField(
-                label = stringResource(R.string.repeat_monthLabel),
-                selected = editor.month,
-                options = (1..12).toList(),
-                onSelect = { onChange(editor.copy(month = it)) },
-                tag = "repeat-month",
-                modifier = Modifier.weight(1f),
-            ) { Text(monthName(it)) }
-        }
-    }
-    if (cycled) {
-        Spacer(Modifier.height(Space.x3))
-        val choices = editor.cycleStartChoices
-        ChoiceField(
-            label = stringResource(R.string.repeat_monthsLabel),
-            selected = editor.cycleStartChoice,
-            options = (1..choices.size).toList(),
-            onSelect = { onChange(editor.copy(month = it)) },
-            tag = "repeat-months",
-            modifier = Modifier.fillMaxWidth(),
-        ) { start -> Text(choices[start - 1].joinToString(", ") { monthShort(it) }) }
-    }
-    val hint = when (editor.clampHint) {
-        ClampHint.ShortMonths -> R.string.repeat_clampHint
-        ClampHint.ShortMonthYearly -> R.string.repeat_clampHintYearly
-        ClampHint.LeapDay -> R.string.repeat_clampHintLeap
-        null -> null
-    }
-    if (hint != null) {
-        Text(
-            stringResource(hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = Space.x2).testTag("repeat-clamp-hint"),
+    Segments(UnitOptions.filter { it.value in editor.units }, editor.unit, onSelect = { onChange(editor.withUnit(it)) })
+    if (editor.picksWeekdays) {
+        Spacer(Modifier.height(Space.x2))
+        WeekdayRow(editor.shownWeekdays, onTap = { onChange(editor.toggleWeekday(it)) }, tag = "repeat-weekday")
+        Chip(
+            text = stringResource(R.string.repeat_preset_weekdays),
+            selected = editor.isWorkWeek,
+            onClick = { onChange(editor.toggleWorkWeek()) },
+            tag = "repeat-preset-weekdays",
         )
     }
 }
 
+internal fun timeText(time: LocalTime, format: DateFormatId): String = DateFormats.time(LocalDate.of(2026, 1, 1).atTime(time), format)
+
 @Composable
-private fun AdvancedToggle(open: Boolean, onChange: (Boolean) -> Unit) {
-    TextButton(
-        onClick = { onChange(!open) },
-        shape = MarkedShapes.pill,
-        modifier = Modifier.fillMaxWidth().heightIn(min = Sizes.touchTarget).testTag("repeat-advanced"),
-    ) {
-        Text(stringResource(R.string.repeat_advanced), style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-        Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, contentDescription = null)
+private fun ringText(ring: RingTime, format: DateFormatId): String {
+    val time = timeText(ring.time, format)
+    return when {
+        ring.daysBefore == 0 -> time
+        ring.daysBefore == 1 -> stringFilled(R.string.repeat_when_dayBefore, "time" to time)
+        ring.daysBefore > 1 -> stringFilled(R.string.repeat_when_daysBefore, "time" to time, "n" to ring.daysBefore)
+        ring.daysBefore == -1 -> stringFilled(R.string.repeat_when_dayAfter, "time" to time)
+        else -> stringFilled(R.string.repeat_when_daysAfter, "time" to time, "n" to -ring.daysBefore)
     }
 }
 
 @Composable
-private fun NumberField(value: Int, label: String, tag: String, range: IntRange = 1..366, onValue: (Int) -> Unit) {
-    var text by remember(tag) { mutableStateOf(value.toString()) }
-    if (text.toIntOrNull() != null && text.toInt() != value && text.toInt() in range) text = value.toString()
-    val errors = LocalNumberFieldErrors.current
-    val bad = text.toIntOrNull()?.let { it !in range } ?: true
-    SideEffect { errors?.report(tag, bad) }
-    DisposableEffect(errors, tag) { onDispose { errors?.report(tag, false) } }
-    OutlinedTextField(
-        value = text,
-        onValueChange = { next ->
-            val digits = next.filter(Char::isDigit).take(4)
-            text = digits
-            digits.toIntOrNull()?.takeIf { it in range }?.let(onValue)
-        },
-        label = { Text(label) },
-        isError = bad,
-        singleLine = true,
-        shape = MarkedShapes.small,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        modifier = Modifier.fillMaxWidth().padding(bottom = Space.x3).testTag(tag),
-    )
-}
-
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
-@Composable
-private fun FreqFields(editor: RepeatEditor, weekdayName: (String) -> String, onChange: (RepeatEditor) -> Unit) {
-    when (editor.freq) {
-        RepeatFreq.Daily -> Unit
-        RepeatFreq.Weekly -> FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.x2), verticalArrangement = Arrangement.spacedBy(Space.x1), modifier = Modifier.padding(bottom = Space.x3)) {
-            RepeatWeekdays.forEach { day ->
-                val on = day in editor.weekdays
-                FilterChip(
-                    selected = on,
-                    onClick = {
-                        val next = if (on) editor.weekdays - day else editor.weekdays + day
-                        if (next.isNotEmpty()) onChange(editor.copy(weekdays = next))
-                    },
-                    label = { Text(weekdayName(day), style = MaterialTheme.typography.labelLarge) },
-                    shape = MarkedShapes.pill,
-                    colors = repeatChipColors(),
-                    border = repeatChipBorder(on),
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("repeat-weekday-$day"),
-                )
-            }
-        }
-        RepeatFreq.Monthly, RepeatFreq.Yearly -> {
-            val modes = listOf(
-                MonthMode.MonthDay to R.string.repeat_mode_monthDay,
-                MonthMode.NthWeekday to R.string.repeat_mode_nthWeekday,
-                MonthMode.AfterDay to R.string.repeat_mode_afterDay,
-            )
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = Space.x3)) {
-                modes.forEachIndexed { index, (mode, label) ->
-                    SegmentedButton(
-                        selected = editor.monthMode == mode,
-                        onClick = { onChange(editor.copy(monthMode = mode)) },
-                        shape = SegmentedButtonDefaults.itemShape(index, modes.size),
-                        icon = {},
-                        colors = repeatSegmentColors(),
-                        modifier = Modifier.heightIn(min = Sizes.touchTarget).testTag("repeat-mode-${mode.name}"),
-                    ) { Text(stringResource(label), style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center) }
-                }
-            }
-            when (editor.monthMode) {
-                MonthMode.MonthDay -> Unit
-                MonthMode.NthWeekday -> {
-                    val lastText = stringResource(R.string.repeat_on_lastDay)
-                    val ordinalTexts = (1..5).associateWith { n -> RepeatString.ordinal(n)?.let { stringResource(RepeatTexts.res(it)) }.orEmpty() }
-                    Row(horizontalArrangement = Arrangement.spacedBy(Space.x3), modifier = Modifier.padding(bottom = Space.x3)) {
-                        ChoiceField(
-                            label = stringResource(R.string.repeat_ordinalLabel),
-                            selected = editor.ordinal,
-                            options = (1..5).toList() + listOf(-1),
-                            onSelect = { onChange(editor.copy(ordinal = it)) },
-                            tag = "repeat-ordinal",
-                            modifier = Modifier.weight(1f),
-                        ) { Text(if (it == -1) lastText else ordinalTexts[it].orEmpty()) }
-                        ChoiceField(
-                            label = stringResource(R.string.repeat_weekdayLabel),
-                            selected = editor.ordinalWeekday,
-                            options = RepeatWeekdays,
-                            onSelect = { onChange(editor.copy(ordinalWeekday = it)) },
-                            tag = "repeat-ordinal-weekday",
-                            modifier = Modifier.weight(1f),
-                        ) { Text(weekdayName(it)) }
-                    }
-                }
-                MonthMode.AfterDay -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(Space.x3)) {
-                        ChoiceField(
-                            label = stringResource(R.string.repeat_weekdayLabel),
-                            selected = editor.afterWeekday,
-                            options = RepeatWeekdays,
-                            onSelect = { onChange(editor.copy(afterWeekday = it)) },
-                            tag = "repeat-after-weekday",
-                            modifier = Modifier.weight(1f),
-                        ) { Text(weekdayName(it)) }
-                        ChoiceField(
-                            label = stringResource(R.string.repeat_monthDayLabel),
-                            selected = editor.afterDay,
-                            options = (1..24).toList(),
-                            onSelect = { onChange(editor.copy(afterDay = it)) },
-                            tag = "repeat-after-day",
-                            modifier = Modifier.weight(1f),
-                        ) { Text(it.toString()) }
-                    }
-                    Text(
-                        stringResource(R.string.repeat_afterDayHint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = Space.x2, bottom = Space.x3),
-                    )
-                }
-            }
-        }
+private fun ringsText(rings: List<RingTime>, format: DateFormatId): String {
+    val texts = rings.map { ringText(it, format) }
+    return if (texts.size == 1) {
+        stringFilled(R.string.repeat_when_one, "time" to texts.first())
+    } else {
+        stringFilled(R.string.repeat_when_two, "first" to texts.first(), "second" to texts.last())
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+private const val NextDays = 3
+
 @Composable
-private fun EndFields(editor: RepeatEditor, format: DateFormatId, today: LocalDate, onChange: (RepeatEditor) -> Unit) {
-    var picking by remember { mutableStateOf(false) }
-    Label(stringResource(R.string.repeat_endLabel))
-    val options = listOf(
-        EndType.Never to R.string.repeat_end_never,
-        EndType.Until to R.string.repeat_end_until,
-        EndType.Count to R.string.repeat_end_count,
-    )
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = Space.x3)) {
-        options.forEachIndexed { index, (type, label) ->
-            SegmentedButton(
-                selected = editor.endType == type,
-                onClick = {
-                    onChange(
-                        if (type == EndType.Until && editor.until == null) {
-                            editor.copy(endType = type, until = maxOf(editor.anchor, today).plusMonths(1))
-                        } else {
-                            editor.copy(endType = type)
-                        },
-                    )
-                },
-                shape = SegmentedButtonDefaults.itemShape(index, options.size),
-                icon = {},
-                colors = repeatSegmentColors(),
-                modifier = Modifier.heightIn(min = Sizes.touchTarget).testTag("repeat-end-${type.wire}"),
-            ) { Text(stringResource(label), style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center) }
-        }
-    }
-    when (editor.endType) {
-        EndType.Never -> Unit
-        EndType.Until -> OutlinedButton(
-            onClick = { picking = true },
-            shape = MarkedShapes.pill,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            modifier = Modifier.fillMaxWidth().heightIn(min = Sizes.touchTarget).testTag("repeat-until"),
-        ) {
-            Icon(Icons.Outlined.CalendarToday, contentDescription = null)
-            Spacer(Modifier.width(Space.x2))
-            val until = editor.until
-            Text(
-                if (until == null) stringResource(R.string.repeat_endUntilLabel) else DateFormats.date(until.atStartOfDay(), format),
-                modifier = Modifier.weight(1f),
-            )
-        }
-        EndType.Count -> NumberField(
-            value = editor.count,
-            label = stringResource(R.string.repeat_endCountLabel),
-            tag = "repeat-count",
-            range = 1..1000,
-            onValue = { onChange(editor.copy(count = it)) },
+private fun nextTexts(editor: RepeatEditor, format: DateFormatId, today: LocalDate, previewFrom: LocalDate?): List<String> {
+    if (editor.isAfter) {
+        val day = remember(editor, today) { editor.takeIf { it.isValid() }?.afterPreview(today) }
+        return listOf(
+            if (day == null) stringResource(R.string.repeat_noUpcoming) else stringFilled(R.string.repeat_after_next, "date" to dayText(day, format)),
         )
     }
-    if (picking) {
-        val now = LocalDateTime.of(today, java.time.LocalTime.NOON)
-        TaskDatePickerDialog(
-            initial = editor.until ?: today,
-            first = minOf(editor.anchor, DateInput.pickerFirstDate(now)),
-            last = DateInput.pickerLastDate(now),
-            format = format,
-            onDismiss = { picking = false },
-            onPicked = {
-                picking = false
-                onChange(editor.copy(until = it, endType = EndType.Until))
-            },
-        )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AfterBody(editor: RepeatEditor, format: DateFormatId, today: LocalDate, onChange: (RepeatEditor) -> Unit) {
-    NumberField(
-        value = editor.afterInterval,
-        label = stringResource(R.string.repeat_after_intervalLabel),
-        tag = "repeat-after-interval",
-        onValue = { onChange(editor.withAfterInterval(it)) },
-    )
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.x2), verticalArrangement = Arrangement.spacedBy(Space.x1)) {
-        AfterCompletionUnits.forEach { unit ->
-            val key = when (unit) {
-                RepeatFreq.Daily -> "days"
-                RepeatFreq.Weekly -> "weeks"
-                else -> "months"
-            }
-            val label = when (unit) {
-                RepeatFreq.Daily -> R.string.repeat_after_unit_days
-                RepeatFreq.Weekly -> R.string.repeat_after_unit_weeks
-                else -> R.string.repeat_after_unit_months
-            }
-            FilterChip(
-                selected = editor.afterFreq == unit,
-                onClick = { onChange(editor.copy(afterFreq = unit)) },
-                label = { Text(stringResource(label), style = MaterialTheme.typography.labelLarge) },
-                shape = MarkedShapes.pill,
-                colors = repeatChipColors(),
-                border = repeatChipBorder(editor.afterFreq == unit),
-                modifier = Modifier.heightIn(min = 48.dp).testTag("repeat-after-unit-$key"),
-            )
+    val runs = remember(editor, previewFrom) { if (editor.picksMonthDays) emptyList() else editor.seasonPreview(previewFrom) }
+    if (runs.isNotEmpty()) {
+        return runs.mapIndexed { index, run ->
+            stringFilled(if (index == 0) R.string.repeat_next else R.string.repeat_then, "dates" to seasonText(run))
         }
     }
-    Spacer(Modifier.height(Space.x2))
-    PreviewCard(stringResource(R.string.repeat_after_previewTitle), listOfNotNull(editor.afterPreview(today)), format, "repeat-after-preview")
-    Text(
-        stringResource(R.string.repeat_after_hint),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = Space.x2).testTag("repeat-after-hint"),
-    )
+    val days = remember(editor, previewFrom) { editor.preview(previewFrom, NextDays) }
+    if (days.isEmpty()) return listOf(stringResource(R.string.repeat_noUpcoming))
+    return listOf(stringFilled(R.string.repeat_next, "dates" to days.joinToString(" · ") { dayText(it, format) }))
+}
+
+private const val NoBreakSpace = '\u00A0'
+
+private val WeekdayFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH)
+
+private fun dayText(day: String, format: DateFormatId): String {
+    val date = LocalDate.parse(day)
+    return "${date.format(WeekdayFormat)} ${DateFormats.date(date.atStartOfDay(), format)}".replace(' ', NoBreakSpace)
+}
+
+private val SeasonDateFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
+
+@Composable
+private fun seasonText(run: Recurrence.SeasonRun): String {
+    val from = LocalDate.parse(run.first).format(SeasonDateFormat)
+    val to = LocalDate.parse(run.last).format(SeasonDateFormat)
+    val times = pluralStringResource(R.plurals.repeat_season_times, run.count, run.count)
+    return if (run.first == run.last) {
+        stringFilled(R.string.repeat_season_runOneDay, "day" to from, "times" to times)
+    } else {
+        stringFilled(R.string.repeat_season_run, "from" to from, "to" to to, "times" to times)
+    }
 }
 
 @Composable
-private fun SentenceBanner(text: String, modifier: Modifier = Modifier) {
+private fun SummaryCard(sentence: String, rings: String, next: List<String>) {
     val repeat = RemftTheme.colors.repeat
     Row(
         Modifier
             .fillMaxWidth()
-            .background(repeat.container, MarkedShapes.small)
-            .padding(horizontal = Space.x3, vertical = Space.x3),
-        verticalAlignment = Alignment.CenterVertically,
+            .background(repeat.container, MarkedShapes.medium)
+            .padding(horizontal = Space.x4, vertical = Space.x3),
     ) {
-        Icon(Icons.Outlined.Repeat, contentDescription = null, tint = repeat.onContainer, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(Space.x2))
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = repeat.onContainer, modifier = modifier.weight(1f))
+        Icon(Icons.Outlined.Repeat, contentDescription = null, tint = repeat.onContainer, modifier = Modifier.padding(top = 2.dp).size(Sizes.iconSmall))
+        Spacer(Modifier.width(Space.x3))
+        Column(Modifier.weight(1f)) {
+            Text(sentence, style = MaterialTheme.typography.titleMedium, color = repeat.onContainer, modifier = Modifier.testTag("repeat-sentence"))
+            Spacer(Modifier.height(Space.x1))
+            Text(rings, style = MaterialTheme.typography.bodyMedium, color = repeat.onContainer, modifier = Modifier.testTag("repeat-when"))
+            next.forEachIndexed { index, line ->
+                Text(line, style = MaterialTheme.typography.bodyMedium, color = repeat.onContainer, modifier = Modifier.testTag("repeat-next-$index"))
+            }
+        }
     }
-}
-
-@Composable
-private fun repeatChipColors(): SelectableChipColors {
-    val repeat = RemftTheme.colors.repeat
-    val scheme = MaterialTheme.colorScheme
-    return FilterChipDefaults.filterChipColors(
-        containerColor = Color.Transparent,
-        labelColor = scheme.onSurfaceVariant,
-        selectedContainerColor = repeat.container,
-        selectedLabelColor = repeat.onContainer,
-        selectedLeadingIconColor = repeat.onContainer,
-    )
-}
-
-@Composable
-private fun repeatChipBorder(selected: Boolean): BorderStroke =
-    FilterChipDefaults.filterChipBorder(
-        enabled = true,
-        selected = selected,
-        borderColor = MaterialTheme.colorScheme.outlineVariant,
-        selectedBorderColor = Color.Transparent,
-    )
-
-@Composable
-private fun repeatSegmentColors(): SegmentedButtonColors {
-    val repeat = RemftTheme.colors.repeat
-    val scheme = MaterialTheme.colorScheme
-    return SegmentedButtonDefaults.colors(
-        activeContainerColor = repeat.container,
-        activeContentColor = repeat.onContainer,
-        activeBorderColor = scheme.outline,
-        inactiveContainerColor = Color.Transparent,
-        inactiveContentColor = scheme.onSurfaceVariant,
-        inactiveBorderColor = scheme.outline,
-    )
 }
 
 @Preview(name = "Repeat editor light", heightDp = 900)
@@ -686,10 +309,10 @@ private fun RepeatEditorPreviewContent() {
     val day = LocalDate.of(2026, 11, 22)
     Box(Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow).padding(vertical = Space.x4)) {
         RepeatEditorContent(
-            anchor = day,
+            timing = RepeatTiming(day, LocalTime.of(11, 0), remindMinutesBefore = 0, isUrgent = true),
             initial = RepeatRule(RepeatFreq.Weekly, byWeekday = listOf(WeekdayPick("SU"))),
             format = DateFormatId.System,
-            today = day,
+            now = day.atTime(10, 0),
             onCancel = {},
             onSave = {},
             onTurnOff = {},

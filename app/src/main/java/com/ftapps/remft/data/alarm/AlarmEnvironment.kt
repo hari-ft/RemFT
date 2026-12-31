@@ -2,7 +2,7 @@ package com.ftapps.remft.data.alarm
 
 import android.annotation.SuppressLint
 import android.content.Context
-import com.ftapps.remft.data.db.RemftDatabase
+import com.ftapps.remft.data.db.DatabaseSource
 import com.ftapps.remft.data.identity.LocalIdentityRepository
 import com.ftapps.remft.data.prefs.SettingsStore
 import com.ftapps.remft.data.tasks.TasksRepository
@@ -19,7 +19,7 @@ import java.time.Clock
 
 class AlarmEnvironment(
     val context: Context,
-    val database: () -> RemftDatabase,
+    val database: DatabaseSource,
     val identity: LocalIdentityRepository,
     val settings: SettingsStore,
     val tasks: TasksRepository,
@@ -43,7 +43,11 @@ class AlarmEnvironment(
     val store = AlarmStore(database, tasks, clock)
     val pending = PendingAlarms(File(File(filesDir, PendingAlarms.DIRECTORY), PendingAlarms.FILE_NAME))
     val sounds = AlarmSoundStore(context, database, clock, filesDir)
-    val scheduler = AlarmScheduler(identity, settings, store, gateway, pending, log, appLog, sounds, planner, clock, ready, mirror, texts)
+    private val readyAndSettled: suspend () -> Unit = {
+        ready()
+        DirectBootAlarms.settle(this)
+    }
+    val scheduler = AlarmScheduler(identity, settings, store, gateway, pending, log, appLog, sounds, planner, clock, readyAndSettled, mirror, texts)
     val silencer = AlarmSilencer(settings, store, gateway, planner, { scheduler }, log)
     val actions = AlarmActionHandler(settings, store, scheduler, silencer, gateway, log, appLog, clock)
     val ring = AlarmRingController(this)

@@ -9,6 +9,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.ftapps.remft.data.notes.ExternalDocumentStore
 import com.ftapps.remft.data.notes.ExternalOpenResult
 import com.ftapps.remft.ui.notes.editor.NoteEditorScreen
 import com.ftapps.remft.ui.notes.editor.NoteEditorViewModel
@@ -74,6 +75,21 @@ class ExternalEditorLeaveTest {
         assertEquals(0, backs)
         compose.onNodeWithTag("leave-discard").performClick()
         compose.waitForIdle()
+        assertEquals(1, backs)
+        assertEquals("start", file.readText())
+    }
+
+    @Test
+    fun discardFromTheDialogForgetsTheKeptTyping() {
+        val viewModel = show()
+        val drafts = File(env.context.noBackupFilesDir, ExternalDocumentStore.DRAFTS_FOLDER)
+        compose.onNodeWithTag("note-source").performTextInput("more ")
+        compose.runOnIdle { viewModel.flush() }
+        compose.waitUntil(10_000) { drafts.list().orEmpty().any { it.endsWith(".json") } }
+        compose.onNodeWithTag("back").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("leave-discard").performClick()
+        compose.waitUntil(10_000) { drafts.list().orEmpty().isEmpty() }
         assertEquals(1, backs)
         assertEquals("start", file.readText())
     }

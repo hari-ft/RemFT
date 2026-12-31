@@ -2,6 +2,7 @@ package com.ftapps.remft.data.repeat
 
 import androidx.room.withTransaction
 import com.ftapps.remft.data.alarm.AppLogs
+import com.ftapps.remft.data.db.DatabaseSource
 import com.ftapps.remft.data.db.RemftDatabase
 import com.ftapps.remft.data.db.entity.TaskEntity
 import com.ftapps.remft.data.db.entity.TaskSeriesEntity
@@ -33,6 +34,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalTime
 
 interface TaskSeriesHooks {
     suspend fun afterTaskUpdate(before: TaskEntity, after: TaskEntity, edit: TaskEdit?, scope: EditScope?): List<String>
@@ -46,14 +48,14 @@ object SeriesEdits {
         description = patch.description?.let { Edit(it.value) },
         priority = patch.priority?.let { Edit(it) },
         isUrgent = patch.isUrgent?.let { Edit(it) },
-        requiresAcknowledgement = patch.requiresAcknowledgement?.let { Edit(it) },
+        requiresAcknowledgement = (patch.requiresAcknowledgement ?: true.takeIf { patch.isUrgent == true })?.let { Edit(it) },
         dueAt = patch.dueAt?.let { Edit(it.value) },
         remindAt = patch.remindAt?.let { Edit(it.value) },
     )
 }
 
 class SeriesRepository(
-    private val database: () -> RemftDatabase,
+    private val database: DatabaseSource,
     private val clock: Clock,
     private val background: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val binEnabled: suspend () -> Boolean = { true },
@@ -72,7 +74,7 @@ class SeriesRepository(
     private fun engine(): SeriesEngine = SeriesEngine(clock.instant()) { Ulid.next(clock.millis()) }
 
     fun watch(seriesId: String): Flow<SeriesRecord?> =
-        database().seriesDao().watchSeries(seriesId).map { row -> row?.let(SeriesMapping::toRecord) }
+        database.watch { it.seriesDao().watchSeries(seriesId) }.map { row -> row?.let(SeriesMapping::toRecord) }
 
     suspend fun byId(seriesId: String): SeriesRecord? = database().seriesDao().series(seriesId)?.let(SeriesMapping::toRecord)
 
@@ -109,6 +111,16 @@ class SeriesRepository(
     }
 
     suspend fun updateRule(seriesId: String, rule: RepeatRule) = run(seriesId, binned = false) { engine().updateRule(it, seriesId, rule) }
+
+    suspend fun updateSchedule(seriesId: String, rule: RepeatRule, time: LocalTime?, remindMinutesBefore: Edit<Int?>?) =
+        run(seriesId, binned = false) { engine().updateSchedule(it, seriesId, rule, time, remindMinutesBefore) }
+
+    suspend fun occurrenceInPlaceOf(seriesId: String, taskId: String, day: String?): String? {
+        val rows = load(database(), seriesId).state.tasks
+        if (rows.any { it.id == taskId }) return taskId
+        val open = rows.filter { it.status !in Finished }.sortedBy { it.occurrenceDate.orEmpty() }
+        return (open.firstOrNull { it.occurrenceDate.orEmpty() >= day.orEmpty() } ?: open.lastOrNull())?.id
+    }
 
     suspend fun stop(seriesId: String, fromDay: String? = null, keepTaskId: String? = null) =
         run(seriesId, binned = binEnabled()) { engine().stop(it, seriesId, fromDay, keepTaskId) }
@@ -312,6 +324,7 @@ class SeriesRepository(
     }
 
     private companion object {
+        val Finished = setOf("completed", "cancelled", "archived")
         const val ATTACHED_CHUNK = 200
     }
 }

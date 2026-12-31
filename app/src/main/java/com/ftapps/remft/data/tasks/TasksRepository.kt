@@ -4,7 +4,7 @@ import androidx.room.withTransaction
 import com.ftapps.remft.data.alarm.AppLogs
 import com.ftapps.remft.data.bin.BinMapping
 import com.ftapps.remft.data.bin.BinMapping.toBin
-import com.ftapps.remft.data.db.RemftDatabase
+import com.ftapps.remft.data.db.DatabaseSource
 import com.ftapps.remft.data.db.entity.ChecklistItemEntity
 import com.ftapps.remft.data.db.entity.NoteEntity
 import com.ftapps.remft.data.db.entity.SeriesSkipEntity
@@ -16,6 +16,8 @@ import com.ftapps.remft.domain.Fold
 import com.ftapps.remft.domain.Ulid
 import com.ftapps.remft.domain.repeat.EditScope
 import com.ftapps.remft.domain.backup.bin.BinPayload
+import com.ftapps.remft.domain.tasks.CaptureFile
+import com.ftapps.remft.domain.tasks.CaptureNote
 import com.ftapps.remft.domain.tasks.Change
 import com.ftapps.remft.domain.tasks.ChecklistItem
 import com.ftapps.remft.domain.tasks.DayBoundary
@@ -46,7 +48,7 @@ import java.time.ZonedDateTime
 data class TaskDetail(val task: Task, val checklist: List<ChecklistItem>)
 
 class TasksRepository(
-    private val database: () -> RemftDatabase,
+    private val database: DatabaseSource,
     private val identity: LocalIdentityRepository,
     private val settings: SettingsStore,
     private val clock: Clock,
@@ -87,24 +89,25 @@ class TasksRepository(
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun watchHome(): Flow<List<Task>> = flow { emit(workspaceId()) }
-        .flatMapLatest { workspace ->
-            dayStarts().flatMapLatest { since -> dao.watchOpen(workspace, UtcText.format(since)) }
+    private fun <T> watchWorkspace(query: (TasksDao, String) -> Flow<T>): Flow<T> =
+        database.watch { db -> flow { emit(workspaceId()) }.flatMapLatest { query(db.tasksDao(), it) } }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun watchHome(): Flow<List<Task>> = watchWorkspace { dao, workspace ->
+        dayStarts().flatMapLatest { since -> dao.watchOpen(workspace, UtcText.format(since)) }
+    }
+        .map { rows -> rows.map(TaskMapping::toDomain) }
+
+    fun watchInbox(): Flow<List<Task>> = watchWorkspace { dao, workspace -> dao.watchInbox(workspace) }
+        .map { rows -> rows.map(TaskMapping::toDomain) }
+
+    fun watchScheduled(): Flow<List<Task>> = watchWorkspace { dao, workspace -> dao.watchScheduled(workspace) }
+        .map { rows -> rows.map(TaskMapping::toDomain) }
+
+    fun watchDetail(id: String): Flow<TaskDetail?> = database.watch { db ->
+        combine(db.tasksDao().watchTask(id), db.tasksDao().watchChecklist(id)) { task, checklist ->
+            task?.let { TaskDetail(TaskMapping.toDomain(it), checklist.map(TaskMapping::toDomain)) }
         }
-        .map { rows -> rows.map(TaskMapping::toDomain) }
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    fun watchInbox(): Flow<List<Task>> = flow { emit(workspaceId()) }
-        .flatMapLatest { dao.watchInbox(it) }
-        .map { rows -> rows.map(TaskMapping::toDomain) }
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    fun watchScheduled(): Flow<List<Task>> = flow { emit(workspaceId()) }
-        .flatMapLatest { dao.watchScheduled(it) }
-        .map { rows -> rows.map(TaskMapping::toDomain) }
-
-    fun watchDetail(id: String): Flow<TaskDetail?> = combine(dao.watchTask(id), dao.watchChecklist(id)) { task, checklist ->
-        task?.let { TaskDetail(TaskMapping.toDomain(it), checklist.map(TaskMapping::toDomain)) }
     }
 
     suspend fun detail(id: String): TaskDetail? {
@@ -186,29 +189,33 @@ class TasksRepository(
         }
     }
 
-    suspend fun convertToNote(id: String): String? {
-        val task = dao.task(id) ?: return null
+    suspend fun convertToNote(id: String): String? = database().withTransaction {
+        val task = dao.task(id) ?: return@withTransaction null
         val noteId = Ulid.next(clock.millis())
         val stamp = UtcText.format(now())
         val title = task.title.trim()
-        val plain = MarkdownPlainText.from(task.description)
-        database().withTransaction {
-            dao.insertNote(
-                NoteEntity(
-                    id = noteId,
-                    workspaceId = task.workspaceId,
-                    title = title,
-                    contentMarkdown = task.description,
-                    plainText = plain,
-                    titleFold = Fold.searchText(title),
-                    bodyFold = Fold.searchText(plain),
-                    createdAt = stamp,
-                    updatedAt = stamp,
-                ),
-            )
-        }
+        val markdown = CaptureNote.markdown(
+            description = task.description,
+            checklist = dao.checklist(id).map(TaskMapping::toDomain),
+            files = dao.files(id).sortedBy { it.id }.map { CaptureFile(it.id, it.name, it.mime) },
+        )
+        val plain = MarkdownPlainText.from(markdown)
+        dao.insertNote(
+            NoteEntity(
+                id = noteId,
+                workspaceId = task.workspaceId,
+                title = title,
+                contentMarkdown = markdown,
+                plainText = plain,
+                titleFold = Fold.searchText(title),
+                bodyFold = Fold.searchText(plain),
+                createdAt = stamp,
+                updatedAt = stamp,
+            ),
+        )
+        dao.moveFilesToNote(id, noteId, stamp)
         delete(id)
-        return noteId
+        noteId
     }
 
     suspend fun addChecklistItem(taskId: String, title: String) {

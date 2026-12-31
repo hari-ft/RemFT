@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -74,6 +75,9 @@ import com.ftapps.remft.ui.tasks.rememberDateFormat
 import com.ftapps.remft.ui.theme.MarkedShapes
 import com.ftapps.remft.ui.theme.RemftTheme
 import com.ftapps.remft.ui.theme.Space
+import com.ftapps.remft.data.voice.VoiceText
+import com.ftapps.remft.ui.voice.VoiceMicButton
+import java.time.LocalDate
 
 class QuickAddHighlight(private val ranges: List<IntRange>, private val style: SpanStyle) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
@@ -102,6 +106,7 @@ fun QuickAddBar(
     onSubmit: (raw: String, parsed: QuickParse) -> Unit,
     modifier: Modifier = Modifier,
     capture: Boolean = false,
+    selectedDay: LocalDate? = null,
 ) {
     val env = LocalTasksEnvironment.current
     val creator = remember(env) { QuickAddCreator(env.repository, env.series) }
@@ -109,13 +114,13 @@ fun QuickAddBar(
     var text by rememberSaveable { mutableStateOf("") }
     var ignored by rememberSaveable(stateSaver = IgnoredChipsSaver) { mutableStateOf(emptySet<String>()) }
     var helpOpen by remember { mutableStateOf(false) }
-    val parsed = remember(text, ignored, format, capture) { creator.parse(text, format, ignored, capture) }
+    val parsed = remember(text, ignored, format, capture, selectedDay) { creator.parse(text, format, ignored, capture, selectedDay) }
     val markStyle = SpanStyle(color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
     val highlight = remember(parsed.highlightRanges, markStyle) { QuickAddHighlight(parsed.highlightRanges, markStyle) }
     val submit = submit@{
         val raw = text.trim()
         if (raw.isEmpty()) return@submit
-        val finalParse = creator.parse(raw, format, ignored, capture)
+        val finalParse = creator.parse(raw, format, ignored, capture, selectedDay)
         text = ""
         ignored = emptySet()
         onSubmit(raw, finalParse)
@@ -170,24 +175,13 @@ private fun QuickAddField(
         focusedPlaceholderColor = scheme.onSurfaceVariant,
     )
     val trailing: @Composable () -> Unit = {
-        if (text.isEmpty()) {
-            RemftIconButton(
-                label = stringResource(R.string.task_quickParse_helpTooltip),
-                onClick = onHelp,
-                colors = IconButtonDefaults.iconButtonColors(contentColor = scheme.onSurfaceVariant),
-                modifier = Modifier.testTag("$tag-help"),
-            ) {
-                Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = stringResource(R.string.task_quickParse_helpTooltip))
-            }
-        } else {
-            RemftIconButton(
-                label = stringResource(R.string.task_addTask),
-                onClick = onSubmit,
-                colors = IconButtonDefaults.iconButtonColors(containerColor = scheme.primary, contentColor = scheme.onPrimary),
-                modifier = Modifier.padding(end = Space.x1).testTag("$tag-submit"),
-            ) {
-                Icon(Icons.Filled.ArrowUpward, contentDescription = stringResource(R.string.task_addTask))
-            }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            VoiceMicButton(
+                tag = "voice-$tag",
+                label = stringResource(R.string.voice_speakTask),
+                onText = { spoken -> onTextChange(VoiceText.append(text, spoken)) },
+            )
+            QuickAddAction(text, tag, onHelp, onSubmit)
         }
     }
     BasicTextField(
@@ -223,6 +217,30 @@ private fun QuickAddField(
                 )
             },
         )
+    }
+}
+
+@Composable
+private fun QuickAddAction(text: String, tag: String, onHelp: () -> Unit, onSubmit: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    if (text.isEmpty()) {
+        RemftIconButton(
+            label = stringResource(R.string.task_quickParse_helpTooltip),
+            onClick = onHelp,
+            colors = IconButtonDefaults.iconButtonColors(contentColor = scheme.onSurfaceVariant),
+            modifier = Modifier.testTag("$tag-help"),
+        ) {
+            Icon(Icons.AutoMirrored.Outlined.HelpOutline, contentDescription = stringResource(R.string.task_quickParse_helpTooltip))
+        }
+    } else {
+        RemftIconButton(
+            label = stringResource(R.string.task_addTask),
+            onClick = onSubmit,
+            colors = IconButtonDefaults.iconButtonColors(containerColor = scheme.primary, contentColor = scheme.onPrimary),
+            modifier = Modifier.padding(end = Space.x1).testTag("$tag-submit"),
+        ) {
+            Icon(Icons.Filled.ArrowUpward, contentDescription = stringResource(R.string.task_addTask))
+        }
     }
 }
 
@@ -280,8 +298,7 @@ private fun QuickAddChips(
             RepeatRule.fromJson(quick.toJson())?.let { repeat ->
                 RepeatSentence(QuickAddRepeatStrings(resources))
                     .sentence(repeat, format, parsed.dueAt?.toLocalDate()?.toString())
-                    .split(" · ")
-                    .first()
+                    .let { if (repeat.end.isNever) it.split(" · ").first() else it }
             }
         }.orEmpty()
     }

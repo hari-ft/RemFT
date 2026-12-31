@@ -46,7 +46,7 @@ object AlarmModule {
         startup: Provider<AppStartup>,
     ): AlarmEnvironment = AlarmEnvironment(
         context = context,
-        database = { holder.db },
+        database = holder,
         identity = identity,
         settings = settings,
         tasks = tasks,

@@ -1,5 +1,7 @@
 package com.ftapps.remft.domain.quickadd
 
+import com.ftapps.remft.domain.repeat.Recurrence
+import com.ftapps.remft.domain.repeat.RepeatRule
 import com.ftapps.remft.domain.settings.DateFormatId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -304,5 +306,70 @@ class QuickParseTest {
         val p = parse("Sample idea for weekend", ignored = first.tokens.map { it.key }.toSet())
         assertEquals("Sample idea for weekend", p.title)
         assertNull(p.dueAt)
+    }
+
+    @Test
+    fun aMonthlyRepeatKeepsItsDayWhenItStartsInAShorterMonth() {
+        val monthEnd = LocalDateTime.of(2027, 1, 31, 10, 0)
+        val passed = parse("Pay rent monthly 9am", now = monthEnd)
+        val rule = passed.repeat!!
+        assertEquals("2027-02-28T09:00", wall(passed.dueAt))
+        assertEquals(listOf(31), rule.byMonthDay)
+        assertEquals(
+            listOf("2027-02-28", "2027-03-31", "2027-04-30"),
+            Recurrence.expand(RepeatRule.fromJson(rule.toJson())!!, anchor = "2027-02-28", max = 3),
+        )
+        val ahead = parse("Pay rent monthly 11am", now = monthEnd)
+        assertEquals("2027-01-31T11:00", wall(ahead.dueAt))
+        assertEquals(QuickRepeatRule(QuickRepeatFreq.Monthly), ahead.repeat)
+        val midMonth = parse("Pay rent monthly 9am")
+        assertEquals("2026-11-16T09:00", wall(midMonth.dueAt))
+        assertEquals(QuickRepeatRule(QuickRepeatFreq.Monthly), midMonth.repeat)
+    }
+
+    @Test
+    fun aYearlyRepeatFrom29FebruaryKeepsIt() {
+        val p = parse("Party yearly 9am", now = LocalDateTime.of(2028, 2, 29, 10, 0))
+        assertEquals("2029-02-28T09:00", wall(p.dueAt))
+        assertEquals(listOf(29), p.repeat!!.byMonthDay)
+    }
+
+    private fun onDay(selected: LocalDate, text: String) = QuickAdd.parse(text, QuickParseOptions(now = friday, selectedDay = selected))
+
+    @Test
+    fun aTimeAloneGoesOnTheSelectedDay() {
+        val selected = LocalDate.of(2026, 11, 24)
+        val p = onDay(selected, "Call Raj 5pm")
+        assertEquals("2026-11-24T17:00", wall(p.dueAt))
+        assertTrue(p.dueHasTime)
+        assertEquals("Call Raj", p.title)
+        assertEquals(QuickTokenKind.Due, p.chips.single().kind)
+        assertNull(onDay(selected, "Call Raj").dueAt)
+    }
+
+    @Test
+    fun aTypedDateOrRepeatWinsOverTheSelectedDay() {
+        val selected = LocalDate.of(2026, 11, 24)
+        assertEquals("2026-10-17T17:00", wall(onDay(selected, "Call Raj tomorrow 5pm").dueAt))
+        assertEquals("2026-10-16T17:00", wall(onDay(selected, "Call Raj every day 5pm").dueAt))
+    }
+
+    @Test
+    fun aPassedTimeOnTheSelectedDayIsKeptLikeATypedDate() {
+        assertEquals(parse("x today 9am").dueAt, onDay(friday.toLocalDate(), "x 9am").dueAt)
+        assertEquals(parse("x 2026-10-10 5pm").dueAt, onDay(LocalDate.of(2026, 10, 10), "x 5pm").dueAt)
+        assertEquals("2026-10-10T17:00", wall(onDay(LocalDate.of(2026, 10, 10), "x 5pm").dueAt))
+    }
+
+    @Test
+    fun amountsAndRoundTheClockAreNotDates() {
+        for (text in listOf("Buy 10.5 kg rice", "Drink 10/12 ml syrup", "Study for 10.5 hours", "Call 24/7 helpline", "Keep the server on 24/7")) {
+            val p = parse(text)
+            assertTrue(text, p.isEmpty)
+            assertEquals(text, p.title)
+        }
+        assertEquals("2027-07-24", day(parse("Pay the bill by 24/7").dueAt))
+        assertEquals("2027-07-24", day(parse("Trip 24/7/2027").dueAt))
+        assertEquals("2026-11-15", day(parse("15.11 kitchen").dueAt))
     }
 }

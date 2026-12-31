@@ -11,6 +11,7 @@ import com.ftapps.remft.domain.alarm.ReminderStatus
 import com.ftapps.remft.domain.tasks.TaskDraft
 import com.ftapps.remft.testing.TestAlarms
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -23,6 +24,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import java.time.Duration
+import kotlin.coroutines.CoroutineContext
 
 @RunWith(AndroidJUnit4::class)
 class InAppRingTest {
@@ -65,7 +67,8 @@ class InAppRingTest {
         alarms.env.workspaceFeed().first { it.reminderId == first.reminderId } to first
     }
 
-    private fun ring(): InAppRing = InAppRing(t!!.env, sweepMs = 50) { FakeFeedback().also { made += it } }
+    private fun ring(main: CoroutineContext = Dispatchers.Main.immediate): InAppRing =
+        InAppRing(t!!.env, main = main, sweepMs = 50) { FakeFeedback().also { made += it } }
 
     private fun posted(id: Int): Notification? =
         t!!.context.getSystemService(NotificationManager::class.java).activeNotifications.firstOrNull { it.id == id }?.notification
@@ -111,7 +114,7 @@ class InAppRingTest {
     @Test
     fun aRingThatGoesAwayBeforeItsSoundStartsNeverPlays() {
         val (alarm, _) = rig()
-        val ring = ring()
+        val ring = ring(main = Dispatchers.Main)
         ring.attach(alarm, volumeOff = false)
         ring.shown(true)
         ring.keepOnly(null)
@@ -141,6 +144,68 @@ class InAppRingTest {
         ring.shown(true)
         waitUntil { made.single().starts == 2 && posted(first.id) == null }
         assertEquals(1, made.size)
+    }
+
+    @Test
+    fun aRingScreenThatClosesWithoutAnAnswerHandsTheAlarmBackToItsNotification() {
+        val (alarm, first) = rig()
+        val ring = ring()
+        ring.attach(alarm, volumeOff = false)
+        ring.shown(true)
+        waitUntil { made.single().state.value.playing && posted(first.id) == null }
+
+        ring.keepOnly(null)
+        waitUntil { posted(first.id) != null }
+        val restored = posted(first.id)!!
+        assertEquals("Acknowledge", restored.actions.first().title.toString())
+        assertTrue(restored.flags and Notification.FLAG_INSISTENT != 0)
+        idleFor(200)
+        assertNotNull(posted(first.id))
+        assertTrue(!made.single().state.value.playing)
+        assertNull(ring.ringingKey)
+    }
+
+    @Test
+    fun aRingAnsweredSomewhereElseStaysQuietWhenItsScreenCloses() {
+        val (alarm, first) = rig()
+        val ring = ring()
+        ring.attach(alarm, volumeOff = false)
+        ring.shown(true)
+        waitUntil { made.single().state.value.playing && posted(first.id) == null }
+
+        runBlocking { t!!.env.store.acknowledge(alarm.reminderId, alarm.remindAt) }
+        ring.keepOnly(null)
+        idleFor(400)
+        assertNull(posted(first.id))
+    }
+
+    @Test
+    fun aRingTheScreenNeverTookOverIsNotPostedAgain() {
+        val (alarm, first) = rig()
+        val ring = ring()
+        ring.attach(alarm, volumeOff = false)
+        t!!.env.gateway.cancelShown(first.id)
+        ring.keepOnly(null)
+        idleFor(400)
+        assertNull(posted(first.id))
+    }
+
+    @Test
+    fun anUnansweredRingReplacedByALaterOneIsHandedBackToItsNotification() {
+        val (alarm, first) = rig()
+        val rent = runBlocking {
+            t!!.tasks.repository.create(TaskDraft(title = "Pay the rent", remindAt = t!!.clock.instant().plus(Duration.ofMinutes(2)), isUrgent = true))
+        }
+        val ring = ring()
+        ring.attach(alarm, volumeOff = false)
+        ring.shown(true)
+        waitUntil { made.single().state.value.playing && posted(first.id) == null }
+
+        t!!.clock.advance(Duration.ofMinutes(2))
+        val later = runBlocking { t!!.env.workspaceFeed().first { it.taskId == rent } }
+        ring.attach(later, volumeOff = false)
+        waitUntil { posted(first.id) != null }
+        assertEquals(InAppRing.keyOf(later), ring.ringingKey)
     }
 
     @Test

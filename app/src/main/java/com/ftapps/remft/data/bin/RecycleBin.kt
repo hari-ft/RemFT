@@ -3,7 +3,7 @@ package com.ftapps.remft.data.bin
 import androidx.room.withTransaction
 import com.ftapps.remft.data.alarm.AppLogs
 import com.ftapps.remft.data.bin.BinMapping.toEntity
-import com.ftapps.remft.data.db.RemftDatabase
+import com.ftapps.remft.data.db.DatabaseSource
 import com.ftapps.remft.data.db.entity.FileRowEntity
 import com.ftapps.remft.data.db.entity.FolderEntity
 import com.ftapps.remft.data.db.entity.TaskEntity
@@ -32,7 +32,7 @@ import java.time.Duration
 import java.time.Instant
 
 class RecycleBin(
-    private val database: () -> RemftDatabase,
+    private val database: DatabaseSource,
     private val settings: SettingsStore,
     private val attachmentsDir: File,
     private val workspaceId: suspend () -> String,
@@ -62,7 +62,8 @@ class RecycleBin(
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun watch(): Flow<List<TrashItemEntity>> = flow { emit(workspaceId()) }.flatMapLatest { dao.watchTrash(it) }
+    fun watch(): Flow<List<TrashItemEntity>> =
+        database.watch { db -> flow { emit(workspaceId()) }.flatMapLatest { db.filesDao().watchTrash(it) } }
 
     suspend fun add(kind: String, workspaceId: String, entityId: String, title: String, payload: BinPayload) {
         dao.insertTrash(BinMapping.entry(Ulid.next(clock.millis()), workspaceId, kind, entityId, title, payload, clock.instant()))
@@ -70,7 +71,7 @@ class RecycleBin(
 
     suspend fun keptPaths(): Set<String>? = withContext(Dispatchers.IO) { keptPathsNow() }
 
-    private suspend fun keptPathsNow(): Set<String>? {
+    internal suspend fun keptPathsNow(): Set<String>? {
         val out = mutableSetOf<String>()
         for (raw in dao.trashLocalPaths()) {
             val paths = runCatching { BinPayload.parseLocalPaths(raw) }.getOrNull() ?: return null

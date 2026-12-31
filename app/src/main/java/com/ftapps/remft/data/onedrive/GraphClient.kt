@@ -38,6 +38,8 @@ enum class MirrorMove { Moved, NameTaken, Gone }
 
 data class RemoteEntry(val id: String, val name: String, val size: Long, val isFolder: Boolean)
 
+data class RemoteHit(val itemId: String?, val path: String?)
+
 interface BackupDestination {
     val id: String
     suspend fun upload(zip: File, name: String)
@@ -46,13 +48,23 @@ interface BackupDestination {
 }
 
 interface MirrorRemote {
-    suspend fun putFile(file: File, path: String, contentType: String = OCTET_STREAM): RemoteItem
+    suspend fun putFile(file: File, path: String, contentType: String = OCTET_STREAM, onProgress: ((Long) -> Unit)? = null): RemoteItem
     suspend fun itemsById(ids: Collection<String>): Map<String, RemoteItem?>
     suspend fun listFolder(path: String): List<RemoteEntry>?
+    suspend fun childrenOf(itemId: String): List<RemoteEntry>?
     suspend fun ensureFolder(path: String): String
+    suspend fun folderAt(path: String): String?
     suspend fun parentOf(itemId: String): String?
     suspend fun moveInto(itemId: String? = null, path: String? = null, folderId: String, name: String): MirrorMove
-    suspend fun download(itemId: String?, path: String?, size: Long?, to: File, onProgress: ((Long) -> Unit)? = null): Boolean
+    suspend fun recycle(itemId: String): Boolean
+    suspend fun download(
+        itemId: String?,
+        path: String?,
+        size: Long?,
+        to: File,
+        flatName: String? = null,
+        onProgress: ((Long) -> Unit)? = null,
+    ): RemoteHit?
 
     companion object {
         const val OCTET_STREAM = "application/octet-stream"
@@ -101,15 +113,15 @@ class GraphClient(
         guard { put(zip, name, ZIP) }
     }
 
-    override suspend fun putFile(file: File, path: String, contentType: String): RemoteItem = guard {
-        val res = put(file, path, contentType)
+    override suspend fun putFile(file: File, path: String, contentType: String, onProgress: ((Long) -> Unit)?): RemoteItem = guard {
+        val res = put(file, path, contentType, onProgress)
         remoteItem(res.json) ?: throw OneDriveException(OneDriveErrors.ERROR)
     }
 
-    private suspend fun put(file: File, path: String, contentType: String): GraphResponse {
+    private suspend fun put(file: File, path: String, contentType: String, onProgress: ((Long) -> Unit)? = null): GraphResponse {
         if (!file.isFile) throw LocalFileGone()
         val size = file.length()
-        if (size >= SIMPLE_UPLOAD_MAX) return uploadInChunks(file, path, size)
+        if (size >= SIMPLE_UPLOAD_MAX) return uploadInChunks(file, path, size, onProgress)
         return ensureOk(
             graph(
                 "PUT",
@@ -180,12 +192,20 @@ class GraphClient(
     }
 
     override suspend fun listFolder(path: String): List<RemoteEntry>? = guard {
+        children(item(path, "children", mapOf(SELECT to "id,name,size,file,folder", TOP to "200")))
+    }
+
+    override suspend fun childrenOf(itemId: String): List<RemoteEntry>? = guard {
+        children(byId(itemId, "/children", mapOf(SELECT to "id,name,size,file,folder", TOP to "200")))
+    }
+
+    private suspend fun children(start: HttpUrl): List<RemoteEntry>? {
         val out = ArrayList<RemoteEntry>()
-        var next: HttpUrl? = item(path, "children", mapOf(SELECT to "id,name,size,file,folder", TOP to "200"))
+        var next: HttpUrl? = start
         var first = true
         while (next != null) {
             val res = graph("GET", next)
-            if (res.code == 404 && first) return@guard null
+            if (res.code == 404 && first) return null
             first = false
             val json = ensureOk(res).json
             for (entry in (json["value"] as? JsonArray).orEmpty()) {
@@ -196,7 +216,7 @@ class GraphClient(
             }
             next = JsonText.stringOf(json[NEXT_LINK])?.toHttpUrl()
         }
-        out
+        return out
     }
 
     override suspend fun ensureFolder(path: String): String = guard { ensureFolderInner(path) }
@@ -220,6 +240,14 @@ class GraphClient(
         val res = graph("POST", parentUrl, jsonBody(payload))
         if (res.code == 409) return folderId(path) ?: throw OneDriveException(OneDriveErrors.ERROR)
         return JsonText.stringOf(ensureOk(res).json["id"]) ?: throw OneDriveException(OneDriveErrors.ERROR)
+    }
+
+    override suspend fun folderAt(path: String): String? = guard {
+        check(MirrorPaths.isMirrorPath(path)) { "Not a mirror path" }
+        val res = graph("GET", itemByPath(path, mapOf(SELECT to "id,folder")))
+        if (res.code == 404) return@guard null
+        val json = ensureOk(res).json
+        if (JsonText.isNull(json["folder"])) null else JsonText.stringOf(json["id"])
     }
 
     private suspend fun folderId(path: String): String? {
@@ -260,26 +288,41 @@ class GraphClient(
         }
     }
 
-    override suspend fun download(itemId: String?, path: String?, size: Long?, to: File, onProgress: ((Long) -> Unit)?): Boolean = guard {
-        val candidates = ArrayList<HttpUrl>()
-        if (!itemId.isNullOrEmpty()) candidates.add(byId(itemId, "/content"))
-        if (path != null && MirrorPaths.isMirrorPath(path)) candidates.add(item(path, "content"))
-        for (url in candidates) {
-            if (fetchContent(url, to, onProgress)) return@guard true
-        }
-        if (path == null || !MirrorPaths.isMirrorPath(path) || MirrorPaths.isReviewPath(path)) return@guard false
+    override suspend fun recycle(itemId: String): Boolean = guard {
+        check(itemId.isNotEmpty()) { "No item to delete" }
+        val res = graph("DELETE", byId(itemId))
+        if (res.code == 404) return@guard false
+        ensureOk(res)
+        true
+    }
+
+    override suspend fun download(
+        itemId: String?,
+        path: String?,
+        size: Long?,
+        to: File,
+        flatName: String?,
+        onProgress: ((Long) -> Unit)?,
+    ): RemoteHit? = guard {
+        if (!itemId.isNullOrEmpty() && fetchContent(byId(itemId, "/content"), to, onProgress)) return@guard RemoteHit(itemId, path)
+        if (path != null && MirrorPaths.isMirrorPath(path) && fetchContent(item(path, "content"), to, onProgress)) return@guard RemoteHit(null, path)
+        if (path == null || !MirrorPaths.isMirrorPath(path) || MirrorPaths.isReviewPath(path)) return@guard null
         val name = path.substringAfterLast('/')
-        val inReview = listFolder(MirrorPaths.REVIEW_FOLDER).orEmpty()
-        val matches = inReview
-            .filter { !it.isFolder && MirrorPaths.isReviewNameOf(it.name, name) && (size == null || it.size == size) }
-            .sortedBy { it.name.length }
-        for (entry in matches) {
+        val places = (MirrorPaths.fallbackFolders(path) + listOfNotNull(flatName?.let { MirrorPaths.BIN_FOLDER })).distinctBy { it.lowercase() }
+        val found = places.flatMap { place -> listFolder(place).orEmpty().map { place to it } }
+        val matches = found
+            .filter { (_, e) ->
+                !e.isFolder && (size == null || e.size == size) &&
+                    (MirrorPaths.isReviewNameOf(e.name, name) || (flatName != null && e.name.equals(flatName, ignoreCase = true)))
+            }
+            .sortedBy { it.second.name.length }
+        for ((place, entry) in matches) {
             if (fetchContent(byId(entry.id, "/content"), to, onProgress)) {
                 log.info("mirror.found_in_review")
-                return@guard true
+                return@guard RemoteHit(entry.id, "$place/${entry.name}")
             }
         }
-        false
+        null
     }
 
     private suspend fun fetchContent(url: HttpUrl, to: File, onProgress: ((Long) -> Unit)?): Boolean {
@@ -350,7 +393,7 @@ class GraphClient(
         return first.substringBefore('-').toLongOrNull()
     }
 
-    private suspend fun uploadInChunks(file: File, name: String, size: Long): GraphResponse {
+    private suspend fun uploadInChunks(file: File, name: String, size: Long, onProgress: ((Long) -> Unit)? = null): GraphResponse {
         var url = createSession(name)
         var sessions = 1
         var offset = 0L
@@ -376,10 +419,14 @@ class GraphClient(
                     null
                 }
                 val status = res?.code
-                if (res != null && (res.code == 200 || res.code == 201)) return res
+                if (res != null && (res.code == 200 || res.code == 201)) {
+                    onProgress?.invoke(size)
+                    return res
+                }
                 if (res != null && res.code == 202) {
                     offset = nextOffset(res) ?: end
                     failures = 0
+                    onProgress?.invoke(offset)
                     continue
                 }
                 if (status == 404 && sessions < MAX_SESSIONS) {
@@ -442,8 +489,8 @@ class GraphClient(
     }
 
     suspend fun accountName(): String? = guard {
-        val json = ensureOk(graph("GET", withQuery("$base/me", mapOf(SELECT to "displayName,mail,userPrincipalName")))).json
-        listOf("mail", "userPrincipalName", "displayName").firstNotNullOfOrNull { key ->
+        val json = ensureOk(graph("GET", withQuery("$base/me", mapOf(SELECT to "id,displayName,mail,userPrincipalName")))).json
+        listOf("mail", "userPrincipalName", "displayName", "id").firstNotNullOfOrNull { key ->
             JsonText.stringOf(json[key])?.takeIf { it.isNotEmpty() }
         }
     }

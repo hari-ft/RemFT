@@ -23,7 +23,7 @@ object RepeatModule {
         holder: DatabaseHolder,
         settings: SettingsStore,
     ): SeriesRepository = SeriesRepository(
-        database = { holder.db },
+        database = holder,
         clock = LiveZoneClock,
         binEnabled = settings::binEnabled,
         attachmentsDir = File(context.filesDir, "files"),

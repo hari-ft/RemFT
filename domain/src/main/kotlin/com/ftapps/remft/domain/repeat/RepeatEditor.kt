@@ -2,16 +2,7 @@ package com.ftapps.remft.domain.repeat
 
 import java.time.LocalDate
 import java.time.LocalDateTime
-
-enum class RepeatPreset(val key: String) {
-    Daily("daily"),
-    Weekly("weekly"),
-    Weekdays("weekdays"),
-    Monthly("monthly"),
-    Quarterly("quarterly"),
-    HalfYearly("halfYearly"),
-    Yearly("yearly"),
-}
+import java.time.MonthDay
 
 enum class MonthMode { MonthDay, NthWeekday, AfterDay }
 
@@ -23,6 +14,10 @@ val AfterCompletionUnits: List<RepeatFreq> = listOf(RepeatFreq.Daily, RepeatFreq
 
 private val WorkWeek = setOf("MO", "TU", "WE", "TH", "FR")
 
+private val CycleSteps = setOf(3, 6)
+
+private val Intervals = 1..366
+
 data class RepeatEditor(
     val anchor: LocalDate,
     val basis: RepeatBasis = RepeatBasis.Calendar,
@@ -30,9 +25,8 @@ data class RepeatEditor(
     val interval: Int = 1,
     val weekdays: Set<String> = setOf(RepeatDays.weekdayCode(anchor)),
     val monthMode: MonthMode = MonthMode.MonthDay,
-    val monthDay: Int = anchor.dayOfMonth,
-    val lastDay: Boolean = false,
-    val month: Int = anchor.monthValue,
+    val monthDays: Set<Int> = setOf(anchor.dayOfMonth),
+    val months: Set<Int> = setOf(anchor.monthValue),
     val step: Int = 1,
     val ordinal: Int = 1,
     val ordinalWeekday: String = RepeatDays.weekdayCode(anchor),
@@ -41,7 +35,8 @@ data class RepeatEditor(
     val endType: EndType = EndType.Never,
     val until: LocalDate? = null,
     val count: Int = 10,
-    val advanced: Boolean = false,
+    val inSeason: Boolean = false,
+    val season: RepeatSeason = defaultSeason(anchor),
     val afterFreq: RepeatFreq = RepeatFreq.Daily,
     val afterInterval: Int = 1,
 ) {
@@ -55,93 +50,118 @@ data class RepeatEditor(
         }
 
     val afterRule: RepeatRule
-        get() = RepeatRule(freq = afterFreq, interval = afterInterval, end = end, basis = RepeatBasis.Completion)
+        get() = RepeatRule(freq = afterFreq, interval = afterInterval, end = end, basis = RepeatBasis.Completion, season = activeSeason)
+
+    val unit: RepeatFreq get() = if (isAfter) afterFreq else freq
+
+    val units: List<RepeatFreq> get() = if (isAfter) AfterCompletionUnits else RepeatFreq.entries
+
+    val every: Int get() = if (isAfter) afterInterval else calendarEvery
+
+    val picksWeekdays: Boolean get() = !isAfter && freq == RepeatFreq.Weekly
+
+    val picksMonthDays: Boolean get() = !isAfter && (freq == RepeatFreq.Monthly || freq == RepeatFreq.Yearly)
+
+    val picksCycle: Boolean get() = !isAfter && cycled && !inSeason
+
+    val shownWeekdays: Set<String> get() = weekdays.ifEmpty { setOf(RepeatDays.weekdayCode(anchor)) }
+
+    val isWorkWeek: Boolean get() = weekdays == WorkWeek
+
+    val month: Int get() = months.min()
+
+    private val activeSeason: RepeatSeason? get() = season.takeIf { inSeason }
 
     private val cycled: Boolean get() = freq == RepeatFreq.Monthly && interval == 1 && step > 1
 
+    private val calendarEvery: Int get() = if (cycled) step else interval
+
+    private val paceAfterCompletion: Pair<RepeatFreq, Int>
+        get() = if (freq == RepeatFreq.Yearly) RepeatFreq.Monthly to minOf(calendarEvery * 12, Intervals.last) else freq to calendarEvery
+
+    private val orderedMonthDays: List<Int> get() = monthDays.sortedBy { if (it == -1) Int.MAX_VALUE else it }
+
     val calendarRule: RepeatRule
         get() = when (freq) {
-            RepeatFreq.Daily -> RepeatRule(freq = RepeatFreq.Daily, interval = interval, end = end)
+            RepeatFreq.Daily -> RepeatRule(freq = RepeatFreq.Daily, interval = interval, end = end, season = activeSeason)
             RepeatFreq.Weekly -> RepeatRule(
                 freq = RepeatFreq.Weekly,
                 interval = interval,
                 byWeekday = RepeatWeekdays.filter { it in weekdays }.map { WeekdayPick(it) },
                 end = end,
+                season = activeSeason,
             )
             RepeatFreq.Monthly, RepeatFreq.Yearly -> {
                 val byMonth = when {
-                    freq == RepeatFreq.Yearly -> listOf(month)
-                    cycled -> Recurrence.evenMonths(month, step)
+                    freq == RepeatFreq.Yearly -> months.sorted()
+                    cycled && !inSeason -> Recurrence.evenMonths(month, step)
                     else -> emptyList()
                 }
+                val monthInterval = if (cycled && inSeason) step else interval
                 when (monthMode) {
                     MonthMode.MonthDay -> RepeatRule(
                         freq = freq,
-                        interval = interval,
-                        byMonthDay = listOf(if (lastDay) -1 else monthDay),
+                        interval = monthInterval,
+                        byMonthDay = orderedMonthDays,
                         byMonth = byMonth,
                         end = end,
+                        season = activeSeason,
                     )
                     MonthMode.NthWeekday -> RepeatRule(
                         freq = freq,
-                        interval = interval,
+                        interval = monthInterval,
                         byWeekday = listOf(WeekdayPick(ordinalWeekday, ordinal)),
                         byMonth = byMonth,
                         end = end,
+                        season = activeSeason,
                     )
-                    MonthMode.AfterDay -> RepeatPatterns.afterDayRule(afterDay, afterWeekday, end, interval)
-                        .copy(freq = freq, byMonth = byMonth)
+                    MonthMode.AfterDay -> RepeatPatterns.afterDayRule(afterDay, afterWeekday, end, monthInterval)
+                        .copy(freq = freq, byMonth = byMonth, season = activeSeason)
                 }
             }
         }
 
     val rule: RepeatRule get() = if (isAfter) afterRule else calendarRule
 
-    val activePreset: RepeatPreset?
-        get() {
-            if (freq == RepeatFreq.Monthly && interval == 1) {
-                return when (step) {
-                    3 -> RepeatPreset.Quarterly
-                    6 -> RepeatPreset.HalfYearly
-                    else -> RepeatPreset.Monthly
-                }
-            }
-            if (interval != 1) return null
-            return when (freq) {
-                RepeatFreq.Daily -> RepeatPreset.Daily
-                RepeatFreq.Weekly -> if (weekdays.size == 5 && weekdays.containsAll(WorkWeek)) RepeatPreset.Weekdays else RepeatPreset.Weekly
-                RepeatFreq.Monthly -> RepeatPreset.Monthly
-                RepeatFreq.Yearly -> RepeatPreset.Yearly
-            }
-        }
+    fun withEvery(value: Int): RepeatEditor = when {
+        value !in Intervals -> this
+        isAfter -> copy(afterInterval = value)
+        freq == RepeatFreq.Monthly && value in CycleSteps -> copy(interval = 1, step = value)
+        else -> copy(interval = value, step = 1)
+    }
 
-    fun applyPreset(preset: RepeatPreset): RepeatEditor {
-        val base = copy(
-            advanced = false,
-            interval = 1,
-            step = when (preset) {
-                RepeatPreset.Quarterly -> 3
-                RepeatPreset.HalfYearly -> 6
-                else -> 1
-            },
-        )
-        return when (preset) {
-            RepeatPreset.Daily -> base.copy(freq = RepeatFreq.Daily)
-            RepeatPreset.Weekly -> base.copy(freq = RepeatFreq.Weekly, weekdays = setOf(RepeatDays.weekdayCode(anchor)))
-            RepeatPreset.Weekdays -> base.copy(freq = RepeatFreq.Weekly, weekdays = WorkWeek)
-            RepeatPreset.Monthly, RepeatPreset.Quarterly, RepeatPreset.HalfYearly -> base.copy(freq = RepeatFreq.Monthly)
-            RepeatPreset.Yearly -> base.copy(freq = RepeatFreq.Yearly)
+    fun withUnit(value: RepeatFreq): RepeatEditor = when {
+        value == unit || value !in units -> this
+        isAfter -> copy(afterFreq = value)
+        else -> copy(freq = value).withEvery(every)
+    }
+
+    fun withBasis(value: RepeatBasis): RepeatEditor {
+        if (value == basis) return this
+        val switched = copy(basis = value)
+        val pace = paceAfterCompletion
+        return when {
+            value == RepeatBasis.Completion -> switched.copy(afterFreq = pace.first, afterInterval = pace.second)
+            pace == afterFreq to afterInterval -> switched
+            else -> switched.withUnit(afterFreq).withEvery(afterInterval)
         }
     }
 
-    fun withInterval(value: Int): RepeatEditor = if (value in 1..366) copy(interval = value) else this
+    fun toggleWorkWeek(): RepeatEditor = copy(weekdays = if (isWorkWeek) setOf(RepeatDays.weekdayCode(anchor)) else WorkWeek)
 
-    fun withAfterInterval(value: Int): RepeatEditor = if (value in 1..366) copy(afterInterval = value) else this
+    fun toggleWeekday(day: String): RepeatEditor = copy(weekdays = shownWeekdays.toggled(day))
 
-    fun withMonthDayChoice(value: Int): RepeatEditor =
-        if (value == -1) copy(lastDay = true) else copy(lastDay = false, monthDay = value)
+    fun toggleMonthDay(day: Int): RepeatEditor = copy(monthDays = monthDays.toggled(day))
 
-    val monthDayChoice: Int get() = if (lastDay) -1 else monthDay
+    fun toggleMonth(month: Int): RepeatEditor = copy(months = months.toggled(month))
+
+    fun withMonth(month: Int): RepeatEditor = copy(months = setOf(month))
+
+    fun withMonthDay(day: Int): RepeatEditor = copy(monthDays = setOf(day))
+
+    fun withSeasonFrom(day: MonthDay): RepeatEditor = copy(inSeason = true, season = season.copy(from = day))
+
+    fun withSeasonTo(day: MonthDay): RepeatEditor = copy(inSeason = true, season = season.copy(to = day))
 
     val cycleStartChoices: List<List<Int>> get() = (1..step).map { Recurrence.evenMonths(it, step) }
 
@@ -150,21 +170,32 @@ data class RepeatEditor(
     val clampHint: ClampHint?
         get() {
             if (freq != RepeatFreq.Monthly && freq != RepeatFreq.Yearly) return null
-            val byDay = monthMode == MonthMode.MonthDay
-            if (!byDay || lastDay) return null
+            if (monthMode != MonthMode.MonthDay) return null
+            val latest = monthDays.max()
             return if (freq == RepeatFreq.Yearly) {
                 when {
-                    month == 2 && monthDay == 29 -> ClampHint.LeapDay
-                    monthDay > RepeatDays.lastDayOfMonth(2024, month) -> ClampHint.ShortMonthYearly
+                    months.any { latest > RepeatDays.lastDayOfMonth(2024, it) } -> ClampHint.ShortMonthYearly
+                    2 in months && 29 in monthDays -> ClampHint.LeapDay
                     else -> null
                 }
             } else {
-                if (monthDay > 28) ClampHint.ShortMonths else null
+                if (latest > 28) ClampHint.ShortMonths else null
             }
         }
 
     fun preview(previewFrom: LocalDate? = null, max: Int = 5): List<String> = try {
         Recurrence.expand(
+            rule,
+            anchor = RepeatDays.key(anchor),
+            from = if (previewFrom == null || previewFrom < anchor) null else RepeatDays.key(previewFrom),
+            max = max,
+        )
+    } catch (_: IllegalArgumentException) {
+        emptyList()
+    }
+
+    fun seasonPreview(previewFrom: LocalDate? = null, max: Int = 2): List<Recurrence.SeasonRun> = try {
+        Recurrence.seasonRuns(
             rule,
             anchor = RepeatDays.key(anchor),
             from = if (previewFrom == null || previewFrom < anchor) null else RepeatDays.key(previewFrom),
@@ -181,9 +212,21 @@ data class RepeatEditor(
     }
 
     fun isValid(previewFrom: LocalDate? = null): Boolean =
-        validateRepeatRule(rule) == null && (isAfter || preview(previewFrom).isNotEmpty())
+        validateRepeatRule(rule) == null && if (isAfter) startsBeforeItsEnd else preview(previewFrom).isNotEmpty()
+
+    private val startsBeforeItsEnd: Boolean
+        get() = endType != EndType.Until || until == null || (activeSeason?.onOrAfter(anchor) ?: anchor) <= until
+
+    private fun <T> Set<T>.toggled(value: T): Set<T> = when {
+        value !in this -> this + value
+        size > 1 -> this - value
+        else -> this
+    }
 
     companion object {
+        fun defaultSeason(anchor: LocalDate): RepeatSeason =
+            RepeatSeason(MonthDay.from(anchor), MonthDay.from(anchor.plusMonths(1).minusDays(1)))
+
         fun open(anchor: LocalDate, initial: RepeatRule? = null): RepeatEditor {
             var editor = RepeatEditor(anchor = anchor)
             val rule = initial ?: return editor
@@ -191,19 +234,15 @@ data class RepeatEditor(
                 freq = rule.freq,
                 interval = rule.interval,
                 weekdays = rule.byWeekday.map { it.day }.toSet(),
-                month = if (rule.byMonth.isNotEmpty()) rule.byMonth.first() else anchor.monthValue,
+                months = rule.byMonth.toSet().ifEmpty { setOf(anchor.monthValue) },
+                inSeason = rule.season != null,
+                season = rule.season ?: editor.season,
             )
             val after = RepeatPatterns.afterDayOf(rule)
             editor = when {
                 after != null -> editor.copy(monthMode = MonthMode.AfterDay, afterDay = after.day, afterWeekday = after.weekday)
-                rule.byMonthDay.isNotEmpty() -> {
-                    val last = rule.byMonthDay.first() == -1
-                    editor.copy(
-                        monthMode = MonthMode.MonthDay,
-                        lastDay = last,
-                        monthDay = if (last) editor.monthDay else rule.byMonthDay.first(),
-                    )
-                }
+                rule.byMonthDay.isNotEmpty() ->
+                    editor.copy(monthMode = MonthMode.MonthDay, monthDays = rule.byMonthDay.toSet())
                 rule.byWeekday.isNotEmpty() && rule.byWeekday.first().ordinal != null && rule.freq != RepeatFreq.Weekly ->
                     editor.copy(
                         monthMode = MonthMode.NthWeekday,
@@ -212,14 +251,12 @@ data class RepeatEditor(
                     )
                 else -> editor
             }
-            Recurrence.monthStep(rule)?.let { step ->
-                editor = editor.copy(
-                    step = step,
-                    interval = 1,
-                    month = if (rule.byMonth.isEmpty()) anchor.monthValue else rule.byMonth.sorted().first(),
-                )
+            val monthStep = Recurrence.monthStep(rule)
+            if (monthStep != null) {
+                editor = editor.copy(step = monthStep, interval = 1, months = setOf(editor.month))
+            } else if (rule.freq == RepeatFreq.Monthly && rule.interval == 1 && rule.byMonth.isNotEmpty()) {
+                editor = editor.copy(freq = RepeatFreq.Yearly)
             }
-            editor = editor.copy(advanced = editor.monthMode != MonthMode.MonthDay || editor.activePreset == null)
             val end = rule.end
             editor = editor.copy(
                 endType = when (end) {
@@ -237,14 +274,15 @@ data class RepeatEditor(
                     afterInterval = rule.interval,
                     freq = RepeatFreq.Monthly,
                     interval = 1,
-                    advanced = !rule.end.isNever,
                 )
             }
             return editor
         }
 
         fun firstRepeatDue(rule: RepeatRule, from: LocalDateTime): LocalDateTime? {
-            if (rule.isAfterCompletion) return from
+            if (rule.isAfterCompletion) {
+                return rule.season?.onOrAfter(from.toLocalDate())?.atTime(from.toLocalTime()) ?: from
+            }
             return try {
                 val days = Recurrence.expand(rule, anchor = RepeatDays.key(from.toLocalDate()), max = 1)
                 if (days.isEmpty()) {

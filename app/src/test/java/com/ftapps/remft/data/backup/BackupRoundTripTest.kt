@@ -15,7 +15,9 @@ import com.ftapps.remft.domain.backup.lock.WorkLocks
 import com.ftapps.remft.domain.backup.restore.RESTORE_JOURNAL_NAME
 import com.ftapps.remft.domain.settings.SettingKeys
 import com.ftapps.remft.testing.BrokenDataStore
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -101,6 +103,36 @@ class BackupRoundTripTest {
         assertFalse(File(rig.paths.filesDir.path + ".bak").exists())
         assertFalse(File(rig.paths.locksDir, "restore.lock").exists())
         assertTrue(rig.paths.scratch.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun openWorkIsSavedIntoTheOldDatabaseBeforeTheRestoreReplacesIt() = runBlocking {
+        rig.seed()
+        val before = rig.dump()
+        val service = rig.service()
+        val backup = service.validate(service.build().zip.inputStream())
+        var savedBeforeTheSwap = false
+        rig.holder.beforeRestore {
+            rig.holder.db.openHelper.writableDatabase.execSQL("UPDATE notes SET title = 'Typed'")
+            savedBeforeTheSwap = !rig.holder.isRestoring
+        }
+        service.restore(backup)
+        assertTrue(savedBeforeTheSwap)
+        rig.holder.reopenAfterRestore()
+        assertEquals(before, rig.dump())
+    }
+
+    @Test
+    fun openWorkThatFailsOrNeverFinishesDoesNotStopTheRestore() = runBlocking {
+        rig.seed()
+        val before = rig.dump()
+        val service = rig.service()
+        val backup = service.validate(service.build().zip.inputStream())
+        rig.holder.beforeRestore { error("could not save") }
+        rig.holder.beforeRestore { awaitCancellation() }
+        withTimeout(30_000) { service.restore(backup) }
+        rig.holder.reopenAfterRestore()
+        assertEquals(before, rig.dump())
     }
 
     @Test
@@ -198,6 +230,33 @@ class BackupRoundTripTest {
         assertFalse(rig.holder.isRestoring)
         assertFalse(locks.isHeld(WorkLockNames.RESTORE))
         assertEquals(before, rig.dump())
+    }
+
+    @Test
+    fun aStartingRestoreStopsTheRunningOneDriveJobAndCarriesOn() = runBlocking {
+        rig.seed()
+        val before = rig.dump()
+        val built = rig.service().build()
+        val locks = WorkLocks(rig.paths.locksDir, 4242L)
+        val work = locks.tryAcquire(WorkLockNames.ONEDRIVE_WORK)!!
+        var keptOutNewWork = false
+        val service = BackupService(
+            paths = rig.paths,
+            holder = rig.holder,
+            store = rig.store,
+            locks = { locks },
+            appVersion = "1.1.1",
+            restoreLockWait = java.time.Duration.ofSeconds(5),
+            stopOneDriveWork = {
+                keptOutNewWork = locks.isHeld(WorkLockNames.RESTORE)
+                work.release()
+            },
+        )
+        service.restore(service.validate(built.zip.inputStream()))
+        assertTrue(keptOutNewWork)
+        rig.holder.reopenAfterRestore()
+        assertEquals(before, rig.dump())
+        assertFalse(locks.isHeld(WorkLockNames.ONEDRIVE_WORK))
     }
 
     @Test

@@ -17,10 +17,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,7 +36,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Notes
 import androidx.compose.material.icons.outlined.NotificationsOff
@@ -57,6 +59,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -103,17 +106,43 @@ import com.ftapps.remft.ui.theme.Breakpoints
 import com.ftapps.remft.ui.theme.RemftThemeExtras
 import com.ftapps.remft.ui.files.AttachmentsSection
 import com.ftapps.remft.ui.files.LocalFilesEnvironment
+import com.ftapps.remft.ui.files.AttachSourceSheet
+import com.ftapps.remft.ui.files.FilesEnvironment
+import com.ftapps.remft.ui.files.rememberAttachLauncher
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.res.pluralStringResource
+import kotlinx.coroutines.launch
+import com.ftapps.remft.ui.theme.Sizes
 import com.ftapps.remft.ui.theme.Space
 import java.time.LocalDateTime
 
 @Composable
 fun TaskDetailScreen(taskId: String, onBack: () -> Unit, bottomPadding: Dp = 0.dp) {
     val env = LocalTasksEnvironment.current
-    val vm: TaskDetailViewModel = viewModel(key = "task-$taskId") { TaskDetailViewModel(env, taskId) }
+    var shownId by rememberSaveable(taskId) { mutableStateOf(taskId) }
+    var following by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val follow: (suspend () -> String?) -> Unit = { change ->
+        scope.launch {
+            following = true
+            val next = change()
+            if (next == null) {
+                onBack()
+            } else {
+                shownId = next
+                following = false
+            }
+        }
+    }
+    val vm: TaskDetailViewModel = viewModel(key = "task-$shownId") { TaskDetailViewModel(env, shownId) }
     val load by vm.state.collectAsStateWithLifecycle()
     val deletedText = stringResource(R.string.task_deleted)
     val asker = rememberSeriesScopeAsker()
-    val deleter = rememberOccurrenceDeleter()
+    val deleter = rememberOccurrenceDeleter(afterDone = onBack)
     SeriesScopeHost(asker)
     OccurrenceDeleteHost(deleter)
     DisposableEffect(vm, asker) {
@@ -125,12 +154,14 @@ fun TaskDetailScreen(taskId: String, onBack: () -> Unit, bottomPadding: Dp = 0.d
         }
     }
     val ready = load as? DetailLoad.Ready
+    val files = LocalFilesEnvironment.current
     TasksScaffold(
         title = stringResource(R.string.task_detailTitle),
         bottomPadding = bottomPadding,
         onBack = onBack,
         actions = {
             if (ready != null) {
+                if (files != null) TaskAttachAction(shownId, files)
                 val completed = ready.detail.task.isCompleted
                 RemftIconButton(label = stringResource(if (completed) R.string.task_reopen else R.string.task_complete), onClick = vm::toggleComplete, modifier = Modifier.testTag("task-complete")) {
                     Icon(
@@ -143,7 +174,7 @@ fun TaskDetailScreen(taskId: String, onBack: () -> Unit, bottomPadding: Dp = 0.d
                     onClick = {
                         val task = ready.detail.task
                         val message = deletedText.fill("title" to task.title)
-                        deleter.request(task, message, deleteThis = { vm.delete(message) }, afterDone = onBack)
+                        deleter.request(task, message, deleteThis = { vm.delete(message) })
                     },
                     modifier = Modifier.testTag("task-delete"),
                 ) {
@@ -152,18 +183,56 @@ fun TaskDetailScreen(taskId: String, onBack: () -> Unit, bottomPadding: Dp = 0.d
             }
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding).testTag("screen-task"), contentAlignment = Alignment.TopCenter) {
+        Box(
+            Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding().testTag("screen-task"),
+            contentAlignment = Alignment.TopCenter,
+        ) {
             when (val current = load) {
                 DetailLoad.Loading -> CircularProgressIndicator(Modifier.padding(Space.x8))
-                DetailLoad.NotFound -> EmptyState(
-                    Icons.Outlined.SearchOff,
-                    stringResource(R.string.state_taskNotFound),
-                    stringResource(R.string.state_notFoundBody),
-                    Modifier.testTag("task-not-found"),
-                )
-                is DetailLoad.Ready -> TaskDetailBody(current.detail, vm, asker)
+                DetailLoad.NotFound -> if (following) {
+                    CircularProgressIndicator(Modifier.padding(Space.x8))
+                } else {
+                    EmptyState(
+                        Icons.Outlined.SearchOff,
+                        stringResource(R.string.state_taskNotFound),
+                        stringResource(R.string.state_notFoundBody),
+                        Modifier.testTag("task-not-found"),
+                    )
+                }
+                is DetailLoad.Ready -> key(shownId) { TaskDetailBody(current.detail, vm, asker, follow) }
             }
         }
+    }
+}
+
+@Composable
+private fun TaskAttachAction(taskId: String, files: FilesEnvironment) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val rows by remember(files, taskId) { files.files.watchTarget("task", taskId) }.collectAsState(emptyList())
+    val count = rows.size
+    var sheet by rememberSaveable { mutableStateOf(false) }
+    val pickFailed = stringResource(R.string.file_pickFailed)
+    val upload = remember(files) { taskUploader(files) }
+    val launcher = rememberAttachLauncher(
+        onPicked = { picks -> scope.launch { upload(taskId, picks) } },
+        onFailed = { android.widget.Toast.makeText(context, pickFailed, android.widget.Toast.LENGTH_SHORT).show() },
+    )
+    val label = stringResource(R.string.taskattach_attach)
+    val described = if (count > 0) pluralStringResource(R.plurals.taskattach_attachWithCount, count, count) else label
+    RemftIconButton(label = label, onClick = { sheet = true }, modifier = Modifier.testTag("task-attach")) {
+        BadgedBox(badge = { if (count > 0) Badge(Modifier.testTag("task-attach-count")) { Text(count.toString()) } }) {
+            Icon(Icons.Outlined.AttachFile, contentDescription = described)
+        }
+    }
+    if (sheet) {
+        AttachSourceSheet(
+            onPick = {
+                sheet = false
+                launcher.launch(it)
+            },
+            onDismiss = { sheet = false },
+        )
     }
 }
 
@@ -172,7 +241,12 @@ fun oneLineTitle(text: String): String = text.replace(LineBreaks, " ")
 private val LineBreaks = Regex("[\r\n]+")
 
 @Composable
-private fun TaskDetailBody(detail: TaskDetail, vm: TaskDetailViewModel, asker: SeriesScopeAsker) {
+private fun TaskDetailBody(
+    detail: TaskDetail,
+    vm: TaskDetailViewModel,
+    asker: SeriesScopeAsker,
+    follow: (suspend () -> String?) -> Unit,
+) {
     val task = detail.task
     val scoped: (TaskPatch, Boolean) -> Unit = { patch, isDateEdit -> asker.ask(task, isDateEdit) { scope -> vm.apply(patch, scope) } }
     val env = LocalTasksEnvironment.current
@@ -258,7 +332,7 @@ private fun TaskDetailBody(detail: TaskDetail, vm: TaskDetailViewModel, asker: S
                     null
                 } else {
                     {
-                        Box(Modifier.size(40.dp).background(RemftTheme.tonal.level2, MarkedShapes.pill).testTag("mute-alarms-icon"), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(Sizes.avatar + 4.dp).background(RemftTheme.tonal.level2, MarkedShapes.pill).testTag("mute-alarms-icon"), contentAlignment = Alignment.Center) {
                             Icon(Icons.Outlined.NotificationsOff, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
@@ -284,13 +358,13 @@ private fun TaskDetailBody(detail: TaskDetail, vm: TaskDetailViewModel, asker: S
             DateTimeField(
                 tag = "due-row",
                 label = stringResource(R.string.task_due),
-                icon = Icons.Outlined.Flag,
+                icon = Icons.Outlined.Event,
                 value = task.dueAt?.toLocal(zone),
                 now = now,
                 clearDescription = stringResource(R.string.task_clearDue),
                 onChanged = { scoped(TaskPatch(dueAt = Change(it?.toInstant(zone))), true) },
                 modifier = Modifier.padding(vertical = Space.x2),
-                leadingInset = Space.x4,
+                leadingInset = 16.dp,
             )
             DateTimeField(
                 tag = "remind-row",
@@ -302,10 +376,10 @@ private fun TaskDetailBody(detail: TaskDetail, vm: TaskDetailViewModel, asker: S
                 clearDescription = stringResource(R.string.task_clearReminder),
                 onChanged = { scoped(TaskPatch(remindAt = Change(it?.toInstant(zone))), true) },
                 modifier = Modifier.padding(vertical = Space.x2),
-                leadingInset = Space.x4,
+                leadingInset = 16.dp,
             )
             SectionDivider()
-            TaskRepeatRow(task)
+            TaskRepeatRow(task, follow)
         }
         Spacer(Modifier.height(Space.x3))
         SectionCard(stringResource(R.string.task_checklist)) {
@@ -444,8 +518,8 @@ private fun Checklist(items: List<ChecklistItem>, vm: TaskDetailViewModel) {
 
 @Composable
 private fun ChecklistRow(item: ChecklistItem, index: Int, count: Int, vm: TaskDetailViewModel) {
-    var editing by remember(item.id) { mutableStateOf(false) }
-    var draft by remember(item.id) { mutableStateOf(item.title) }
+    var editing by rememberSaveable(item.id) { mutableStateOf(false) }
+    var draft by rememberSaveable(item.id) { mutableStateOf(item.title) }
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("checklist-item-${item.id}"), verticalAlignment = Alignment.CenterVertically) {
         CircularCheck(
@@ -613,7 +687,7 @@ private fun TaskDetailPreviewContent() {
             DateTimeFieldContent(
                 tag = "preview-due",
                 label = "Due",
-                icon = Icons.Outlined.Flag,
+                icon = Icons.Outlined.Event,
                 dateText = "Sun, 22 Nov 2026",
                 timeText = "6:00 pm",
                 isSet = true,

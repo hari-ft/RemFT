@@ -13,8 +13,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
@@ -82,7 +80,7 @@ class AlarmStartup(private val env: AlarmEnvironment) {
     private fun observeData() = synchronized(this) {
         dataJob?.cancel()
         dataJob = env.scope.launch {
-            flow { emitAll(env.database().invalidationTracker.createFlow("tasks", "reminders", emitInitialState = false)) }
+            env.database.watch { it.invalidationTracker.createFlow("tasks", "reminders", emitInitialState = false) }
                 .retryWhen { _, _ ->
                     delay(RETRY_MS)
                     true
