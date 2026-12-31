@@ -261,18 +261,25 @@ class SeriesEngine(
             w.writeRow(keepTaskId, change = detach)
             rows.removeAll { it.id == keepTaskId }
         }
-        val s = w.series[seriesId] ?: return w.changes()
+        val s = w.series[seriesId]
+        if (s == null) {
+            if (fromDay != null) retire(w, rows.filter { isOpenFrom(it, fromDay) })
+            return w.changes()
+        }
         val from = fromDay ?: window(s).from
         val keepHead = s.readableRule?.isAfterCompletion == true && fromDay == null
         if (keepHead) {
             rows.filter { it.status !in Finished }.forEach { w.writeRow(it.id, change = detach) }
         } else {
-            retire(w, rows.filter { it.status !in Done && it.occurrenceDate != null && it.occurrenceDate >= from })
+            retire(w, rows.filter { isOpenFrom(it, from) })
         }
         w.skipsOf(s.id).forEach { w.deleteSkip(s.id, it) }
         w.deleteSeries(s.id)
         return w.changes()
     }
+
+    private fun isOpenFrom(row: OccurrenceRow, day: String): Boolean =
+        row.status !in Done && row.occurrenceDate != null && row.occurrenceDate >= day
 
     fun recordUserDelete(task: OccurrenceRow, state: SeriesState = SeriesState()): SeriesChangeSet {
         val w = SeriesWorking(state, now)
@@ -563,8 +570,37 @@ class SeriesEngine(
             val seriesId = task.seriesId ?: return
             val fromDay = task.occurrenceDate ?: return
             if (scope == EditScope.This) return
-            val s = w.series[seriesId] ?: return
-            Plan(s, fromDay).execute()
+            val s = w.series[seriesId]
+            if (s == null) followInEndedSeries(seriesId, fromDay) else Plan(s, fromDay).execute()
+        }
+
+        private fun followInEndedSeries(seriesId: String, fromDay: String) {
+            val old = before ?: return
+            val shift = if (old.dueAt != null && task.dueAt != null) Duration.between(old.dueAt, task.dueAt) else Duration.ZERO
+            val reminderGap = if (task.dueAt != null && task.remindAt != null) Duration.between(task.remindAt, task.dueAt) else null
+            val others = w.rowsOf(seriesId).filter {
+                it.id != task.id && it.status !in Finished && (scope == EditScope.All || it.occurrenceDate.orEmpty() >= fromDay)
+            }
+            for (other in others) {
+                val due = other.dueAt?.plus(shift)
+                val remind = when {
+                    task.remindAt == old.remindAt -> other.remindAt
+                    task.remindAt == null -> null
+                    due == null || reminderGap == null -> other.remindAt
+                    else -> due.minus(reminderGap)
+                }
+                w.writeRow(other.id) { edited(it).copy(dueAt = due, remindAt = remind) }
+            }
+        }
+
+        private fun edited(row: OccurrenceRow): OccurrenceRow {
+            var next = row
+            edit.title?.let { next = next.copy(title = it.value) }
+            edit.description?.let { next = next.copy(description = it.value) }
+            edit.priority?.let { next = next.copy(priority = it.value) }
+            edit.isUrgent?.let { next = next.copy(isUrgent = it.value) }
+            edit.requiresAcknowledgement?.let { next = next.copy(requiresAcknowledgement = it.value) }
+            return next
         }
 
         private inner class Plan(private val s: SeriesRecord, private val fromDay: String) {
@@ -658,12 +694,7 @@ class SeriesEngine(
                     remindChange = Edit(minutesBefore(due, before))
                 }
                 w.writeRow(r.id) { row ->
-                    var next = row
-                    edit.title?.let { next = next.copy(title = it.value) }
-                    edit.description?.let { next = next.copy(description = it.value) }
-                    edit.priority?.let { next = next.copy(priority = it.value) }
-                    edit.isUrgent?.let { next = next.copy(isUrgent = it.value) }
-                    edit.requiresAcknowledgement?.let { next = next.copy(requiresAcknowledgement = it.value) }
+                    var next = edited(row)
                     if (setDue) next = next.copy(dueAt = due)
                     remindChange?.let { next = next.copy(remindAt = it.value) }
                     if (toSeries != null) next = next.copy(seriesId = toSeries)

@@ -295,6 +295,47 @@ class SeriesEngineTest {
         assertEquals((20..24).map { "2027-03-$it" }, db.rowsOf(id).map { it.occurrenceDate })
     }
 
+    private fun endedOnThe25th(): String {
+        val id = start(daily, anchorAt = utc(2027, 3, 20, 9))
+        db.stop(id, fromDay = "2027-03-25")
+        assertNull(db.series(id))
+        return id
+    }
+
+    @Test
+    fun `"this and future" works again on the days left of an ended series`() {
+        val id = endedOnThe25th()
+        db.stop(id, fromDay = "2027-03-22")
+        assertEquals(listOf("2027-03-20", "2027-03-21"), db.rowsOf(id).map { it.occurrenceDate })
+    }
+
+    @Test
+    fun `finished days of an ended series stay when the later ones are deleted`() {
+        val id = endedOnThe25th()
+        db.setStatusRaw(db.onDay(id, "2027-03-23").id, "completed")
+        db.stop(id, fromDay = "2027-03-22")
+        assertEquals(listOf("2027-03-20", "2027-03-21", "2027-03-23"), db.rowsOf(id).map { it.occurrenceDate })
+    }
+
+    @Test
+    fun `an edit for "this and future" reaches the later days left of an ended series`() {
+        val id = endedOnThe25th()
+        val edited = db.onDay(id, "2027-03-22")
+        db.update(edited.id, TaskEdit(title = Edit("Drink tea"), dueAt = Edit(utc(2027, 3, 22, 11)), remindAt = Edit(utc(2027, 3, 22, 10))), EditScope.Future)
+        assertEquals(listOf("Drink water", "Drink water", "Drink tea", "Drink tea", "Drink tea"), db.rowsOf(id).map { it.title })
+        assertEquals(listOf(9, 9, 11, 11, 11).mapIndexed { i, hour -> utc(2027, 3, 20 + i, hour) }, db.rowsOf(id).map { it.dueAt })
+        assertEquals((22..24).map { utc(2027, 3, it, 10) }, db.rowsOf(id).drop(2).map { it.remindAt })
+    }
+
+    @Test
+    fun `an edit for all reaches every open day left of an ended series and none of the finished`() {
+        val id = endedOnThe25th()
+        db.setStatusRaw(db.onDay(id, "2027-03-20").id, "completed")
+        db.update(db.onDay(id, "2027-03-23").id, TaskEdit(priority = Edit("high")), EditScope.All)
+        assertEquals(listOf("2027-03-21", "2027-03-22", "2027-03-23", "2027-03-24"), db.rowsOf(id).filter { it.priority == "high" }.map { it.occurrenceDate })
+        assertEquals((20..24).map { utc(2027, 3, it, 9) }, db.rowsOf(id).map { it.dueAt })
+    }
+
     @Test
     fun `stopping again from an older open occurrence makes it a plain task`() {
         val id = start(daily, anchorAt = utc(2027, 3, 20, 9))
