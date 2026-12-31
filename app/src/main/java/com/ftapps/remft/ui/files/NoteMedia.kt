@@ -123,6 +123,7 @@ fun PendingNoteLinks(noteId: String?, onLink: (String) -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NoteAttachmentsSheet(noteId: String, onDismiss: () -> Unit, launcher: AttachLauncher? = null, onMessage: (String) -> Unit) {
+    val ui = rememberFileUiState()
     RemftBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -130,7 +131,7 @@ fun NoteAttachmentsSheet(noteId: String, onDismiss: () -> Unit, launcher: Attach
     ) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = Space.x4, vertical = Space.x2)) {
             Text(stringResource(R.string.task_attachments), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = Space.x3))
-            AttachmentsSection("note", noteId, onMessage, launcher = launcher)
+            AttachmentsSection("note", noteId, onMessage, launcher = launcher, ui = ui)
         }
     }
 }

@@ -141,7 +141,7 @@ object BackupValidator {
             return backup
         } catch (e: Exception) {
             runCatching { FileOps.deleteDirIfExists(staging) }
-            if (e is BackupException) throw e
+            if (e is BackupException || FileOps.outOfSpace(e)) throw e
             throw BackupException(BackupErrorCode.DAMAGED, e.toString())
         } finally {
             runCatching { archive?.close() }

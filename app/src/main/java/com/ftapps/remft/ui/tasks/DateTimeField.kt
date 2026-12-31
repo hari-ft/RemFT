@@ -9,6 +9,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.Preview
 import com.ftapps.remft.ui.components.PreviewSurface
+import com.ftapps.remft.ui.components.RemftDatePicker
 import com.ftapps.remft.ui.components.RemftTimePickerDialog
 import com.ftapps.remft.ui.components.RemftIconButton
 import com.ftapps.remft.ui.components.RemftTextButton
@@ -28,7 +29,6 @@ import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DatePickerState
 import androidx.compose.material3.DisplayMode
@@ -266,9 +266,15 @@ private fun PartButton(
 
 fun pickerLocale(format: DateFormatId): Locale {
     val pattern = DateInput.pickerPattern(format)
+    val region = when {
+        !pattern.dayFirst -> "US"
+        pattern.compact.startsWith("yyyy") -> "SE"
+        pattern.compact.contains('.') -> "CH"
+        else -> "GB"
+    }
     return Locale.Builder()
         .setLanguage("en")
-        .setRegion(if (pattern.dayFirst) "GB" else "US")
+        .setRegion(region)
         .setUnicodeLocaleKeyword("fw", "mon")
         .build()
 }
@@ -281,14 +287,7 @@ private fun datePickerSaver(open: (Long?, Long?, DisplayMode) -> DatePickerState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TaskDatePickerDialog(
-    initial: LocalDate,
-    first: LocalDate,
-    last: LocalDate,
-    format: DateFormatId,
-    onDismiss: () -> Unit,
-    onPicked: (LocalDate) -> Unit,
-) {
+fun rememberDayPickerState(initial: LocalDate, first: LocalDate, last: LocalDate, format: DateFormatId): DatePickerState {
     val from = minOf(first, initial)
     val to = maxOf(last, initial)
     val open: (Long?, Long?, DisplayMode) -> DatePickerState = { selected, month, mode ->
@@ -308,10 +307,23 @@ fun TaskDatePickerDialog(
             },
         )
     }
-    val state = rememberSaveable(saver = datePickerSaver(open)) {
+    return rememberSaveable(saver = datePickerSaver(open)) {
         val day = initial.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         open(day, day, DisplayMode.Picker)
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TaskDatePickerDialog(
+    initial: LocalDate,
+    first: LocalDate,
+    last: LocalDate,
+    format: DateFormatId,
+    onDismiss: () -> Unit,
+    onPicked: (LocalDate) -> Unit,
+) {
+    val state = rememberDayPickerState(initial, first, last, format)
     val colors = DatePickerDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     DatePickerDialog(
         onDismissRequest = onDismiss,
@@ -331,7 +343,7 @@ fun TaskDatePickerDialog(
         shape = MarkedShapes.large,
         colors = colors,
     ) {
-        DatePicker(state = state, colors = colors)
+        RemftDatePicker(state = state, format = format, colors = colors)
     }
 }
 

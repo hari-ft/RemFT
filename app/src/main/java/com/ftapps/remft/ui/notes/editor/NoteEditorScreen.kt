@@ -85,15 +85,18 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -416,75 +419,118 @@ private fun SaveIndicator(state: SaveState, external: Boolean, dirty: Boolean, m
 }
 
 @Composable
-private fun saveLabelReserve(): Int {
-    val measurer = rememberTextMeasurer()
-    val style = MaterialTheme.typography.labelMedium
-    val labels = listOf(
-        stringResource(R.string.note_saving),
-        stringResource(R.string.note_saved),
-        stringResource(R.string.note_saveFailed),
-        stringResource(R.string.note_extUnsaved),
+private fun NoteCounts(counts: TextCounts) {
+    Text(
+        countsText(counts),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(horizontal = Space.x2).testTag("note-counts"),
     )
-    val padding = with(LocalDensity.current) { (Space.x2 * 2).roundToPx() }
-    return remember(labels, style, measurer) { labels.maxOf { measurer.measure(it, style, maxLines = 1, softWrap = false).size.width } } + padding
 }
 
 @Composable
+private fun countsText(counts: TextCounts): String = stringResource(R.string.note_counts).fill(
+    "words" to pluralStringResource(R.plurals.note_wordCount, counts.words, counts.words),
+    "characters" to pluralStringResource(R.plurals.note_characterCount, counts.characters, counts.characters),
+)
+
+@Composable
+private fun placeFor(labels: List<String>, style: TextStyle): IntSize {
+    val measurer = rememberTextMeasurer()
+    val padding = with(LocalDensity.current) { (Space.x2 * 2).roundToPx() }
+    return remember(labels, style, measurer, padding) {
+        val sizes = labels.map { measurer.measure(it, style, maxLines = 1, softWrap = false).size }
+        IntSize(sizes.maxOf { it.width } + padding, sizes.maxOf { it.height })
+    }
+}
+
+@Composable
+private fun placeForSaveLabel(external: Boolean): IntSize = placeFor(
+    if (external) {
+        listOf(stringResource(R.string.note_extUnsaved))
+    } else {
+        listOf(stringResource(R.string.note_saving), stringResource(R.string.note_saved), stringResource(R.string.note_saveFailed))
+    },
+    MaterialTheme.typography.labelMedium,
+)
+
+@Composable
 private fun ModeBar(
+    external: Boolean,
     segments: @Composable () -> Unit,
+    counts: @Composable () -> Unit,
     status: @Composable () -> Unit,
     actions: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val reserve = saveLabelReserve()
-    Layout(contents = listOf(segments, status, actions), modifier = modifier) { (segmentParts, statusParts, actionParts), constraints ->
+    val statusPlace = placeForSaveLabel(external)
+    val countsPlace = placeFor(listOf(countsText(LARGEST_COUNTS)), MaterialTheme.typography.labelSmall)
+    Layout(contents = listOf(segments, counts, status, actions), modifier = modifier) { (segmentParts, countParts, statusParts, actionParts), constraints ->
         val width = constraints.maxWidth
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val segment = segmentParts.first().measure(loose)
         val actionRow = actionParts.first().measure(loose)
-        val oneLine = segment.width + actionRow.width + reserve <= width
-        val actionsBesideSegments = segment.width + actionRow.width <= width
+        val free = width - segment.width - actionRow.width
+        val oneLine = countsPlace.width + statusPlace.width <= free
+        val actionsBesideSegments = free >= 0
+        val statusBesideActions = !actionsBesideSegments && actionRow.width + statusPlace.width <= width
+        val countsBesideStatus = oneLine || (!statusBesideActions && countsPlace.width + statusPlace.width <= width)
         val statusWidth = when {
-            oneLine -> width - segment.width - actionRow.width
-            actionsBesideSegments -> width
-            else -> (width - actionRow.width).coerceAtLeast(0)
+            countsBesideStatus -> statusPlace.width
+            statusBesideActions -> width - actionRow.width
+            else -> width
+        }
+        val countsWidth = when {
+            oneLine -> free - statusWidth
+            countsBesideStatus -> width - statusWidth
+            else -> width
         }
         val label = statusParts.first().measure(Constraints(minWidth = statusWidth, maxWidth = statusWidth))
-        when {
-            oneLine -> {
-                val height = maxOf(segment.height, actionRow.height, label.height)
-                layout(width, height) {
-                    segment.placeRelative(0, (height - segment.height) / 2)
-                    label.placeRelative(segment.width, (height - label.height) / 2)
-                    actionRow.placeRelative(width - actionRow.width, (height - actionRow.height) / 2)
-                }
+        val count = countParts.first().measure(Constraints(maxWidth = countsWidth))
+        val labelHeight = maxOf(label.height, statusPlace.height)
+        val countHeight = maxOf(count.height, countsPlace.height)
+        if (oneLine) {
+            val height = maxOf(segment.height, actionRow.height, maxOf(labelHeight, countHeight))
+            layout(width, height) {
+                segment.placeRelative(0, (height - segment.height) / 2)
+                count.placeRelative(segment.width, (height - count.height) / 2)
+                label.placeRelative(width - actionRow.width - label.width, (height - label.height) / 2)
+                actionRow.placeRelative(width - actionRow.width, (height - actionRow.height) / 2)
             }
-            actionsBesideSegments -> {
-                val first = maxOf(segment.height, actionRow.height)
-                layout(width, first + label.height) {
-                    segment.placeRelative(0, (first - segment.height) / 2)
-                    actionRow.placeRelative(width - actionRow.width, (first - actionRow.height) / 2)
-                    label.placeRelative(0, first)
-                }
+        } else {
+            val firstRow = if (actionsBesideSegments) maxOf(segment.height, actionRow.height) else segment.height
+            val secondRow = when {
+                actionsBesideSegments -> 0
+                statusBesideActions -> maxOf(actionRow.height, labelHeight)
+                else -> actionRow.height
             }
-            else -> {
-                val second = maxOf(actionRow.height, label.height)
-                layout(width, segment.height + second) {
-                    segment.placeRelative(0, 0)
-                    label.placeRelative(0, segment.height + (second - label.height) / 2)
-                    actionRow.placeRelative(width - actionRow.width, segment.height + (second - actionRow.height) / 2)
+            val textTop = firstRow + secondRow
+            val statusRow = if (statusBesideActions) 0 else labelHeight
+            val textRows = if (countsBesideStatus) maxOf(statusRow, countHeight) else statusRow + countHeight
+            layout(width, textTop + textRows) {
+                segment.placeRelative(0, (firstRow - segment.height) / 2)
+                val actionsTop = if (actionsBesideSegments) (firstRow - actionRow.height) / 2 else firstRow + (secondRow - actionRow.height) / 2
+                actionRow.placeRelative(width - actionRow.width, actionsTop)
+                when {
+                    statusBesideActions -> label.placeRelative(0, firstRow + (secondRow - label.height) / 2)
+                    countsBesideStatus -> label.placeRelative(width - label.width, textTop + (textRows - label.height) / 2)
+                    else -> label.placeRelative(0, textTop)
                 }
+                count.placeRelative(0, if (countsBesideStatus) textTop + (textRows - count.height) / 2 else textTop + statusRow)
             }
         }
     }
 }
 
 @Composable
-private fun ExternalBand(viewModel: NoteEditorViewModel) {
+private fun ExternalBand(viewModel: NoteEditorViewModel, onSaveCopy: (String) -> Unit) {
     val session by viewModel.externalSession.collectAsStateWithLifecycle()
     val current = session ?: return
+    val notText = current.encoding == com.ftapps.remft.domain.notes.ExternalEncoding.NotText
     val text = when {
-        current.encoding == com.ftapps.remft.domain.notes.ExternalEncoding.NotText -> stringResource(R.string.note_extNotUtf8)
+        notText -> stringResource(R.string.note_extNotUtf8)
         !current.writable -> stringResource(R.string.note_extReadOnly)
         else -> stringResource(R.string.note_extExternal)
     }
@@ -500,6 +546,20 @@ private fun ExternalBand(viewModel: NoteEditorViewModel) {
     ) {
         Text(current.handle.displayName, style = MaterialTheme.typography.titleSmall, color = tone.onContainer)
         Text(text, style = MaterialTheme.typography.bodySmall, color = tone.onContainer)
+        if (!current.writable && !notText) {
+            Text(
+                stringResource(R.string.notes_readOnlyKeep),
+                style = MaterialTheme.typography.bodySmall,
+                color = tone.onContainer,
+                modifier = Modifier.testTag("external-read-only-help"),
+            )
+            RemftTextButton(
+                stringResource(R.string.note_extSaveCopy),
+                onClick = { onSaveCopy(current.handle.displayName) },
+                color = tone.onContainer,
+                modifier = Modifier.testTag("external-save-copy"),
+            )
+        }
     }
 }
 
@@ -515,13 +575,15 @@ private fun EditorBody(viewModel: NoteEditorViewModel) {
     val tableHeader = stringResource(R.string.note_action_tableHeader)
     val context = LocalContext.current
     val filesEnv = LocalFilesEnvironment.current
+    val copyLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
+        if (uri != null) viewModel.saveExternalCopy(uri)
+    }
     val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var collapsed by rememberSaveable { mutableStateOf(setOf<Int>()) }
     val document = rememberMarkdownDocument(viewModel.source.text)
     val counts = rememberCounts(viewModel.source.text)
-    val countText = stringResource(R.string.note_counts).fill("words" to counts.words, "characters" to counts.characters)
     val slashToken = remember(viewModel.source.text, viewModel.source.selection) {
         if (viewModel.source.selection.collapsed) MdActions.slashTokenAt(viewModel.source.text, viewModel.source.selection.start) else null
     }
@@ -571,8 +633,11 @@ private fun EditorBody(viewModel: NoteEditorViewModel) {
         val wide = maxWidth >= Breakpoints.splitView
         val cramped = keyboardOpen && maxHeight < CRAMPED_HEIGHT
         Column(Modifier.fillMaxSize()) {
-            if (viewModel.isExternal && !cramped) ExternalBand(viewModel)
+            if (viewModel.isExternal && !cramped) {
+                ExternalBand(viewModel, onSaveCopy = { name -> copyLauncher.launch(name.ifBlank { "document.md" }) })
+            }
             ModeBar(
+                external = viewModel.isExternal,
                 modifier = Modifier.foldedAway(cramped).fillMaxWidth().padding(horizontal = Space.x3, vertical = Space.x1).testTag("mode-bar"),
                 segments = {
                     val segmentColors = SegmentedButtonDefaults.colors(
@@ -602,6 +667,7 @@ private fun EditorBody(viewModel: NoteEditorViewModel) {
                         }
                     }
                 },
+                counts = { NoteCounts(counts) },
                 status = { SaveIndicator(viewModel.saveState, viewModel.isExternal, viewModel.dirty) },
                 actions = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -651,7 +717,7 @@ private fun EditorBody(viewModel: NoteEditorViewModel) {
             }
             if (viewModel.mode == EditorMode.Source) {
                 SlashSuggestions(slashMatches) { viewModel.applySlash(it, tableHeader) }
-                FormattingToolbar({ viewModel.applyAction(it, tableHeader) }, countText, Modifier.foldedAway(cramped)) {
+                FormattingToolbar({ viewModel.applyAction(it, tableHeader) }, Modifier.foldedAway(cramped)) {
                     if (filesEnv != null && !viewModel.isExternal) {
                         NoteMediaButtons(viewModel::ensureNoteId, viewModel::insertText) { toast(context, it) }
                     }
@@ -794,5 +860,6 @@ private fun rememberCounts(text: String): TextCounts {
 }
 
 private val CRAMPED_HEIGHT = 240.dp
+private val LARGEST_COUNTS = TextCounts(words = 888_888, characters = 8_888_888)
 private const val COUNT_NOW_LIMIT = 20_000
 private const val COUNT_DEBOUNCE_MS = 400L

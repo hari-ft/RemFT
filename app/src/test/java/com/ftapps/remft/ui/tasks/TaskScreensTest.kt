@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -14,6 +15,8 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.ftapps.remft.domain.repeat.RepeatFreq
+import com.ftapps.remft.domain.repeat.RepeatRule
 import com.ftapps.remft.domain.tasks.TaskDraft
 import com.ftapps.remft.testing.TestTasks
 import com.ftapps.remft.ui.theme.RemftTheme
@@ -26,6 +29,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.time.Instant
 import java.time.LocalDateTime
 
 @RunWith(AndroidJUnit4::class)
@@ -109,6 +113,34 @@ class TaskScreensTest {
         waitFor { compose.onAllNodesWithTagCount("task-complete") == 1 }
         compose.onNodeWithTag("task-complete").performClick()
         waitFor { column(id, "status") == "completed" }
+    }
+
+    @Test
+    fun reopeningFromTheTaskPagePutsBackTheStatusItHadBefore() {
+        val id = create(TaskDraft(title = "Paint the fence", status = "waiting"))
+        show { TaskDetailScreen(taskId = id, onBack = {}) }
+        waitFor { compose.onAllNodesWithTagCount("task-complete") == 1 }
+        compose.onNodeWithTag("task-complete").performClick()
+        waitFor { column(id, "status") == "completed" }
+        waitFor { compose.onAllNodes(hasContentDescription("Reopen"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("task-complete").performClick()
+        waitFor { column(id, "status") != "completed" }
+        assertEquals("waiting", column(id, "status"))
+    }
+
+    @Test
+    fun clearingTheDueDateOfARepeatingTaskChangesOnlyThatOneAndDoesNotAsk() {
+        val due = Instant.parse("2026-11-21T04:30:00Z")
+        val first = create(TaskDraft(title = "Water the plants", dueAt = due))
+        val seriesId = runBlocking { tasks.series.start(first, RepeatRule(RepeatFreq.Weekly), due)!! }
+        val ids = tasks.query("SELECT id FROM tasks WHERE series_id = '$seriesId' ORDER BY occurrence_date").map { it["id"]!! }
+        show { TaskDetailScreen(taskId = ids[1], onBack = {}) }
+        waitFor { compose.onAllNodesWithTagCount("due-row-clear") == 1 }
+        compose.onNodeWithTag("due-row-clear").performScrollTo().performClick()
+        waitFor { column(ids[1], "due_at") == null || compose.onAllNodesWithTagCount("series-scope-dialog") == 1 }
+        assertEquals(0, compose.onAllNodesWithTagCount("series-scope-dialog"))
+        assertEquals(listOf(ids[1]), tasks.query("SELECT id FROM tasks WHERE due_at IS NULL").map { it["id"] })
+        assertEquals(ids.size, tasks.query("SELECT id FROM tasks WHERE series_id = '$seriesId'").size)
     }
 
     @Test

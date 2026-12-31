@@ -44,7 +44,9 @@ object TasksModule {
 
     @Provides
     @Singleton
-    fun pendingDeletes(): PendingDeletes = PendingDeletes(CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    fun pendingDeletes(holder: DatabaseHolder): PendingDeletes =
+        PendingDeletes(CoroutineScope(SupervisorJob() + Dispatchers.IO), generation = { holder.generation })
+            .also { holder.beforeRestore(it::settleAll) }
 
     @Provides
     @Singleton

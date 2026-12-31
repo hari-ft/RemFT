@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.ftapps.remft.ui.tasks.cappedSize
 import com.ftapps.remft.ui.theme.MarkedShapes
 import com.ftapps.remft.ui.theme.RemftTheme
 import com.ftapps.remft.ui.theme.Sizes
@@ -69,8 +70,16 @@ internal val LocalNumberFieldErrors = staticCompositionLocalOf<NumberFieldErrors
 internal class Segment<T>(val value: T, @param:StringRes val label: Int, val tag: String)
 
 @OptIn(ExperimentalMaterial3Api::class)
+private const val SEGMENT_MAX_FONT_SCALE = 1.6f
+
 @Composable
 internal fun <T> Segments(options: List<Segment<T>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
+    val label = MaterialTheme.typography.labelMedium
+    val labelStyle = label.copy(
+        fontSize = cappedSize(label.fontSize, SEGMENT_MAX_FONT_SCALE),
+        lineHeight = cappedSize(label.lineHeight, SEGMENT_MAX_FONT_SCALE),
+        textAlign = TextAlign.Center,
+    )
     SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
         options.forEachIndexed { index, option ->
             SegmentedButton(
@@ -79,9 +88,10 @@ internal fun <T> Segments(options: List<Segment<T>>, selected: T, onSelect: (T) 
                 shape = SegmentedButtonDefaults.itemShape(index, options.size),
                 icon = {},
                 colors = repeatSegmentColors(),
+                contentPadding = PaddingValues(horizontal = Space.x1, vertical = Space.x2),
                 modifier = Modifier.fillMaxHeight().heightIn(min = Sizes.touchTarget).testTag(option.tag),
             ) {
-                Text(stringResource(option.label), style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+                Text(stringResource(option.label), style = labelStyle)
             }
         }
     }

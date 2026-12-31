@@ -25,7 +25,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -72,6 +75,7 @@ class ExternalDocumentStore(private val context: Context, private val settings: 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val draftWork = Dispatchers.IO.limitedParallelism(1)
     private val draftScope = CoroutineScope(SupervisorJob() + draftWork)
+    private val fileWork = Mutex()
     private val mutableSession = MutableStateFlow<ExternalSession?>(null)
     val session: StateFlow<ExternalSession?> = mutableSession.asStateFlow()
     private val mutableImport = MutableStateFlow<ImportedMarkdown?>(null)
@@ -122,6 +126,18 @@ class ExternalDocumentStore(private val context: Context, private val settings: 
         draftScope.launch { draftFile(token).delete() }
     }
 
+    suspend fun dropOldDrafts(now: Long = System.currentTimeMillis()): Int = withContext(draftWork) {
+        val open = mutableSession.value?.let { draftFile(it.handle.token).name }
+        val keptFrom = now - DRAFT_KEPT_MS
+        val removed = draftsDir.listFiles().orEmpty().count { file ->
+            file.name != open && file.lastModified() in 1 until keptFrom && isReadable(file) && file.delete()
+        }
+        if (removed > 0) AppLogs.info("notes.old_drafts_removed", mapOf("files" to removed))
+        removed
+    }
+
+    private fun isReadable(file: File): Boolean = runCatching { file.readBytes() }.isSuccess
+
     private fun displayName(uri: Uri): String {
         val fallback = uri.lastPathSegment?.substringAfterLast('/') ?: "document.md"
         return runCatching {
@@ -137,15 +153,21 @@ class ExternalDocumentStore(private val context: Context, private val settings: 
         }
     }.getOrNull()
 
-    private fun providerAllowsWrite(uri: Uri): Boolean = runCatching {
+    private fun documentFlags(uri: Uri): Int? = runCatching {
         resolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_FLAGS), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst() && !cursor.isNull(0)) {
-                cursor.getInt(0) and DocumentsContract.Document.FLAG_SUPPORTS_WRITE != 0
-            } else {
-                true
-            }
-        } ?: true
-    }.getOrDefault(true)
+            if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getInt(0) else null
+        }
+    }.getOrNull()
+
+    private fun opensForWriting(uri: Uri): Boolean = runCatching {
+        resolver.openFileDescriptor(uri, OPEN_WITHOUT_CHANGING)?.use { true } ?: false
+    }.getOrDefault(false)
+
+    private fun providerAllowsWrite(uri: Uri): Boolean {
+        val flags = documentFlags(uri) ?: return opensForWriting(uri)
+        if (flags and DocumentsContract.Document.FLAG_SUPPORTS_WRITE != 0) return true
+        return uri.authority == MEDIA_DOCUMENTS && opensForWriting(uri)
+    }
 
     private fun onDiskSha256(uri: Uri): String {
         val stream = resolver.openInputStream(uri) ?: throw FileNotFoundException(uri.toString())
@@ -257,15 +279,19 @@ class ExternalDocumentStore(private val context: Context, private val settings: 
         return result
     }
 
-    suspend fun save(markdown: String, force: Boolean): ExternalSaveOutcome = withContext(Dispatchers.IO) {
-        val current = mutableSession.value ?: return@withContext ExternalSaveOutcome.Failed
-        if (!current.writable) return@withContext ExternalSaveOutcome.Failed
-        val uri = current.handle.token.toUri()
-        try {
-            if (!force && onDiskSha256(uri) != current.sha256) return@withContext ExternalSaveOutcome.Conflict
+    suspend fun save(markdown: String, force: Boolean): ExternalSaveOutcome {
+        val token = mutableSession.value?.handle?.token ?: return ExternalSaveOutcome.Failed
+        return fileWork.withLock { withContext(Dispatchers.IO) { saveNow(token, markdown, force) } }
+    }
+
+    private fun saveNow(token: String, markdown: String, force: Boolean): ExternalSaveOutcome {
+        val current = mutableSession.value?.takeIf { it.handle.token == token && it.writable } ?: return ExternalSaveOutcome.Failed
+        val uri = token.toUri()
+        return try {
+            if (!force && onDiskSha256(uri) != current.sha256) return ExternalSaveOutcome.Conflict
             val raw = current.endings.restore(markdown, current.markdown)
             val bytes = ExternalDocuments.encode(raw, current.encoding)
-            val stream = resolver.openOutputStream(uri, "wt") ?: return@withContext ExternalSaveOutcome.Failed
+            val stream = resolver.openOutputStream(uri, "wt") ?: return ExternalSaveOutcome.Failed
             stream.use { it.write(bytes) }
             val saved = current.copy(
                 markdown = LineEndings.normalised(raw),
@@ -273,7 +299,7 @@ class ExternalDocumentStore(private val context: Context, private val settings: 
                 endings = LineEndings.of(raw),
                 unsaved = null,
             )
-            mutableSession.value = saved
+            mutableSession.update { if (it?.handle?.token == token) saved else it }
             ExternalSaveOutcome.Saved(saved)
         } catch (e: SecurityException) {
             AppLogs.warn("notes.external_save_failed", e, mapOf("reason" to "lost_access"))
@@ -290,7 +316,9 @@ class ExternalDocumentStore(private val context: Context, private val settings: 
     suspend fun reload(): ExternalOpenResult? {
         val current = mutableSession.value ?: return null
         val uri = current.handle.token.toUri()
-        val result = withContext(Dispatchers.IO) { openFile(uri, fresh = false, writeGranted = hasWriteGrant(uri)) }
+        val result = fileWork.withLock {
+            withContext(Dispatchers.IO) { openFile(uri, fresh = false, writeGranted = hasWriteGrant(uri)) }
+        }
         if (result is ExternalOpenResult.Opened) dropDraft(current.handle.token)
         return result
     }
@@ -316,5 +344,8 @@ class ExternalDocumentStore(private val context: Context, private val settings: 
 
     companion object {
         const val DRAFTS_FOLDER = "external-drafts"
+        const val DRAFT_KEPT_MS = 60L * 24 * 60 * 60 * 1_000
+        const val MEDIA_DOCUMENTS = "com.android.providers.media.documents"
+        private const val OPEN_WITHOUT_CHANGING = "rw"
     }
 }

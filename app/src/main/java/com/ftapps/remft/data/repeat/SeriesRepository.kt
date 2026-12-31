@@ -112,7 +112,9 @@ class SeriesRepository(
 
     suspend fun updateRule(seriesId: String, rule: RepeatRule) = run(seriesId, binned = false) { engine().updateRule(it, seriesId, rule) }
 
-    suspend fun updateSchedule(seriesId: String, rule: RepeatRule, time: LocalTime?, remindMinutesBefore: Edit<Int?>?) =
+    suspend fun timesLeft(seriesId: String): Int? = engine().timesLeft(load(database(), seriesId).state, seriesId)
+
+    suspend fun updateSchedule(seriesId: String, rule: RepeatRule?, time: LocalTime?, remindMinutesBefore: Edit<Int?>?) =
         run(seriesId, binned = false) { engine().updateSchedule(it, seriesId, rule, time, remindMinutesBefore) }
 
     suspend fun occurrenceInPlaceOf(seriesId: String, taskId: String, day: String?): String? {
@@ -189,12 +191,13 @@ class SeriesRepository(
         val db = database()
         return db.withTransaction {
             val beforeRow = SeriesMapping.toRow(before, false)
+            val removedPaths = mutableListOf<String>()
             if (statusChanged) {
                 val snapshot = load(db, seriesId)
                 val current = snapshot.state.task(after.id) ?: return@withTransaction emptyList()
-                apply(db, snapshot, engine().onStatusChange(snapshot.state, beforeRow, current))
+                val changes = engine().onStatusChange(snapshot.state, beforeRow, current)
+                apply(db, snapshot, changes, binned = changes.retireTasks.isEmpty() || binEnabled(), removedPaths)
             }
-            val removedPaths = mutableListOf<String>()
             if (scope != null && edit != null) {
                 val snapshot = load(db, seriesId)
                 val current = snapshot.state.task(after.id) ?: return@withTransaction emptyList()

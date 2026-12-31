@@ -330,6 +330,138 @@ class MirrorStructureTest {
         assertEquals(listOf("Files/Outer"), remote.deletes)
     }
 
+    private fun makeBillsAgain() {
+        sql.exec("INSERT INTO folders (id, workspace_id, name) VALUES ('D8', 'WS', 'Bills')")
+        sql.exec("INSERT INTO folders (id, workspace_id, name, parent_id) VALUES ('D9', 'WS', '2025', 'D8')")
+    }
+
+    private fun deleteBills() {
+        sql.exec("DELETE FROM file_rows WHERE id = 'F3'")
+        sql.exec("DELETE FROM folders WHERE id IN ('D2', 'D3')")
+    }
+
+    private fun reviewed(): List<String> = (remote.folders() + remote.paths()).filter { it.startsWith("Files/reviewneeded") }
+
+    @Test
+    fun withDeleteChosenAFolderDeletedAndMadeAgainLeavesNothingInReviewNeeded() {
+        deleteInOneDrive()
+        catchUp()
+        val folder = remote.idOf("Files/Bills")!!
+        val file = row("01F3.pdf")!!.itemId!!
+        deleteBills()
+        makeBillsAgain()
+        File(filesDir, "01F7.pdf").writeBytes(byteArrayOf(7))
+        sql.exec(
+            "INSERT INTO file_rows (id, workspace_id, target_type, target_id, name, mime, size_bytes, folder_id, local_path) VALUES " +
+                "('F7', 'WS', 'workspace', 'WS', 'new.pdf', 'application/pdf', 1, 'D9', '01F7.pdf')",
+        )
+        val result = catchUp()
+        assertFalse(remote.exists(folder))
+        assertFalse(remote.exists(file))
+        assertNull(row("01F3.pdf"))
+        assertEquals(listOf("Files/Bills/2025/bill (F3).pdf", "Files/Bills"), remote.deletes)
+        assertEquals(0, result.movedToReview)
+        assertEquals(2, result.deleted)
+        assertEquals(emptyList<String>(), reviewed())
+        assertTrue(remote.paths().contains("Files/Bills/2025/new (F7).pdf"))
+        assertEquals(0, catchUp().deleted)
+        assertTrue(remote.paths().contains("Files/Bills/2025/new (F7).pdf"))
+    }
+
+    @Test
+    fun withDeleteChosenAFolderRenamedToADeletedOnesNameTakesItsPlace() {
+        deleteInOneDrive()
+        catchUp()
+        val bills = remote.idOf("Files/Bills")!!
+        val docs = remote.idOf("Files/Docs")!!
+        val manual = row("01F2.txt")!!.itemId!!
+        deleteBills()
+        sql.exec("UPDATE folders SET name = 'Bills' WHERE id = 'D1'")
+        catchUp()
+        assertFalse(remote.exists(bills))
+        assertEquals("Files/Bills", remote.pathOf(docs))
+        assertEquals("Files/Bills/manual (F2).txt", remote.pathOf(manual))
+        assertEquals("Files/Bills/manual (F2).txt", row("01F2.txt")!!.remotePath)
+        assertEquals(emptyList<String>(), reviewed())
+    }
+
+    @Test
+    fun withDeleteChosenATaskMadeAgainWithTheSameTitleLeavesNothingInReviewNeeded() {
+        deleteInOneDrive()
+        catchUp()
+        val old = row("01F1.png")!!.itemId!!
+        sql.exec("DELETE FROM file_rows WHERE id = 'F1'")
+        sql.exec("DELETE FROM tasks WHERE id = 'T1'")
+        File(filesDir, "01F4.png").writeBytes(byteArrayOf(4, 4))
+        sql.exec("INSERT INTO tasks (id, workspace_id, title, created_at, updated_at) VALUES ('T2', 'WS', 'Pay rent', '2026-11-01T08:00:00.000Z', '2026-11-01T08:00:00.000Z')")
+        sql.exec(
+            "INSERT INTO file_rows (id, workspace_id, target_type, target_id, name, mime, size_bytes, local_path) VALUES " +
+                "('F4', 'WS', 'task', 'T2', 'slip.png', 'image/png', 2, '01F4.png')",
+        )
+        catchUp()
+        assertFalse(remote.exists(old))
+        assertEquals(emptyList<String>(), reviewed())
+        assertTrue(remote.paths().contains("Files/Tasks/Pay rent/slip (F4).png"))
+    }
+
+    @Test
+    fun withDeleteChosenAnUnknownFileInAFolderMadeAgainGoesToReviewNeeded() {
+        deleteInOneDrive()
+        catchUp()
+        val mine = remote.addFile("Files/Bills/2025/added on the web.txt", "mine".toByteArray())
+        deleteBills()
+        makeBillsAgain()
+        catchUp()
+        assertEquals("Files/reviewneeded/Bills/2025/added on the web.txt", remote.pathOf(mine))
+        assertEquals(listOf("Files/Bills/2025/bill (F3).pdf"), remote.deletes)
+        assertTrue(remote.folders().contains("Files/Bills/2025"))
+    }
+
+    @Test
+    fun withDeleteChosenAFolderARestoreBroughtUnderTheSameNameSendsTheOldOneToReviewNeeded() {
+        deleteInOneDrive()
+        catchUp()
+        val file = row("01F3.pdf")!!.itemId!!
+        deleteBills()
+        makeBillsAgain()
+        runBlocking { rig.store.remove(SettingKeys.MirrorReviewSweptAt.name) }
+        catchUp()
+        assertEquals("Files/reviewneeded/Bills/2025/bill (F3).pdf", remote.pathOf(file))
+        catchUp()
+        assertEquals("Files/reviewneeded/Bills/2025/bill (F3).pdf", remote.pathOf(file))
+        assertTrue(remote.deletes.isEmpty())
+    }
+
+    @Test
+    fun withDeleteChosenAFileMovedIntoAFolderMadeAgainKeepsItsCopy() {
+        deleteInOneDrive()
+        catchUp()
+        val file = row("01F3.pdf")!!.itemId!!
+        val puts = remote.puts.size
+        makeBillsAgain()
+        sql.exec("UPDATE file_rows SET folder_id = 'D9' WHERE id = 'F3'")
+        sql.exec("DELETE FROM folders WHERE id IN ('D2', 'D3')")
+        catchUp()
+        catchUp()
+        assertEquals("Files/Bills/2025/bill (F3).pdf", remote.pathOf(file))
+        assertEquals("Files/Bills/2025/bill (F3).pdf", row("01F3.pdf")!!.remotePath)
+        assertTrue(remote.history[file].orEmpty().none { it.startsWith("Files/reviewneeded") })
+        assertFalse(remote.deletes.contains("Files/Bills/2025/bill (F3).pdf"))
+        assertEquals(puts, remote.puts.size)
+    }
+
+    @Test
+    fun withReviewNeededChosenAFolderDeletedAndMadeAgainKeepsTheOldCopyThere() {
+        catchUp()
+        val file = row("01F3.pdf")!!.itemId!!
+        deleteBills()
+        makeBillsAgain()
+        catchUp()
+        assertEquals("Files/reviewneeded/Bills/2025/bill (F3).pdf", remote.pathOf(file))
+        assertTrue(remote.folders().contains("Files/Bills/2025"))
+        assertTrue(remote.deletes.isEmpty())
+    }
+
     @Test
     fun aNameAlreadyInReviewNeededGetsANumber() {
         catchUp()

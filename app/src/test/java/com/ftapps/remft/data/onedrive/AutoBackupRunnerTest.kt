@@ -28,6 +28,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.IOException
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
@@ -40,6 +41,7 @@ class AutoBackupRunnerTest {
     private val builds = ArrayList<Map<String, MirrorRef>>()
     private var size = BackupDataSize(20, 5, 3, 3_000_000)
     private var unavailable = emptyList<String>()
+    private var buildError: Exception? = null
     private val successes = ArrayList<Instant>()
 
     @Before
@@ -60,6 +62,7 @@ class AutoBackupRunnerTest {
             builds.add(listOnly)
             out.parentFile?.mkdirs()
             out.writeBytes(ByteArray(16))
+            buildError?.let { throw it }
             BuiltBackup(
                 out,
                 BackupManifest(BackupFormat.CURRENT, "1.1.1", 3, now, "00", 0, 0, unavailable = unavailable),
@@ -91,6 +94,20 @@ class AutoBackupRunnerTest {
         assertTrue(destination.deleted.isEmpty())
         assertTrue(File(rig.root, "auto-backup").listFiles().orEmpty().isEmpty())
         assertNull(rig.store.get(SettingKeys.AutoBackupLastOk.name))
+    }
+
+    private suspend fun lastError(): String? = DestinationStatus.parse(rig.store.get(DestinationStatus.key("onedrive")))?.error
+
+    @Test
+    fun aBackupThatDoesNotFitOnThePhoneSaysSoAndLeavesNoHalfZip() = runBlocking {
+        buildError = IOException("write failed: ENOSPC (No space left on device)")
+        assertEquals(AutoBackupOutcome.Failed, runner().run(force = true))
+        assertEquals(OneDriveErrors.PHONE_FULL, lastError())
+        assertTrue(File(rig.root, "auto-backup").listFiles().orEmpty().isEmpty())
+        buildError = IOException("something else")
+        assertEquals(AutoBackupOutcome.Failed, runner().run(force = true))
+        assertEquals(OneDriveErrors.BUILD, lastError())
+        assertTrue(destination.uploads.isEmpty())
     }
 
     @Test

@@ -58,13 +58,13 @@ class QuickAddCreator(
     }
 
     suspend fun createFromQuickAdd(parsed: QuickParse, fallbackDue: LocalDateTime? = null, capture: Boolean = false): String {
-        val draft = draftFor(parsed, fallbackDue, capture)
-        val id = repository.create(draft)
-        val repeat = parsed.repeat
+        val rule = parsed.repeat?.takeUnless { capture }?.let { RepeatRule.fromJson(it.toJson()) }
         val anchor = parsed.dueAt?.atZone(repository.zone)?.toInstant()
-        if (!capture && series != null && repeat != null && anchor != null) {
-            RepeatRule.fromJson(repeat.toJson())?.let { rule -> series.start(id, rule, anchor) }
+        val startSeries: (suspend (String) -> Unit)? = if (series != null && rule != null && anchor != null) {
+            { id -> series.start(id, rule, anchor) }
+        } else {
+            null
         }
-        return id
+        return repository.create(draftFor(parsed, fallbackDue, capture), startSeries)
     }
 }

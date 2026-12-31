@@ -183,6 +183,15 @@ data class RepeatEditor(
             }
         }
 
+    fun countedFrom(today: LocalDate): RepeatEditor {
+        if (isAfter || endType != EndType.Count) return this
+        return try {
+            copy(anchor = RepeatDays.parseKey(Recurrence.countStart(rule, RepeatDays.key(anchor), RepeatDays.key(today))))
+        } catch (_: IllegalArgumentException) {
+            this
+        }
+    }
+
     fun preview(previewFrom: LocalDate? = null, max: Int = 5): List<String> = try {
         Recurrence.expand(
             rule,

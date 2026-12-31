@@ -146,6 +146,154 @@ class RestoreJournalTest {
         }
     }
 
+    private val situations = listOf("everything", "only a database", "nothing")
+
+    private fun prepare(situation: String) {
+        setUpFresh()
+        if (situation == "nothing") {
+            dbFile.delete()
+            File(dbFile.path + "-wal").delete()
+        } else {
+            File(dbFile.path + "-shm").writeText("old shm")
+        }
+        if (situation != "everything") filesDir.deleteRecursively()
+    }
+
+    private fun snapshot(): Map<String, String> =
+        tmp.walkTopDown()
+            .onEnter { it == tmp || (it.name != "src" && !it.name.startsWith("scratch-")) }
+            .filter { it != tmp }
+            .associate { it.relativeTo(tmp).invariantSeparatorsPath to if (it.isDirectory) "folder" else FileOps.sha256Hex(it) }
+
+    private val opened: (File) -> Unit = { db ->
+        for (side in listOf("-wal", "-shm")) File(db.path + side).writeText("new $side")
+    }
+
+    private fun restoreSteps(): List<String> {
+        val steps = ArrayList<String>()
+        BackupRestore.restore(validated(), dbFile, filesDir, verify = opened, onStep = { steps.add(it) })
+        return steps
+    }
+
+    private fun stopRestoreAt(index: Int, stop: (String) -> Throwable) {
+        var at = 0
+        try {
+            BackupRestore.restore(validated(), dbFile, filesDir, verify = opened, onStep = { if (at++ == index) throw stop(it) })
+            fail("expected a stop at $index")
+        } catch (_: SimulatedProcessKill) {
+        } catch (_: IOException) {
+        }
+    }
+
+    private fun recoverySteps(): List<String> {
+        val steps = ArrayList<String>()
+        BackupRestore.recoverInterruptedRestore(dbFile, filesDir, onStep = { steps.add(it) })
+        return steps
+    }
+
+    private fun stopRecoveryAt(index: Int) {
+        var at = 0
+        try {
+            BackupRestore.recoverInterruptedRestore(dbFile, filesDir, onStep = { if (at++ == index) throw SimulatedProcessKill(it) })
+            fail("expected a stop at $index")
+        } catch (_: SimulatedProcessKill) {
+        }
+    }
+
+    @Test
+    fun everyStopBeforeTheSwapFinishedBringsBackExactlyWhatWasThere() {
+        for (situation in situations) {
+            prepare(situation)
+            val before = snapshot()
+            val steps = restoreSteps()
+            assertTrue(steps.containsAll(listOf("staging", "db-aside", "sidecar-aside", "db-in", "files-in", "done")))
+            for (index in 0 until steps.indexOf("done")) {
+                val label = "$situation, stopped at $index ${steps[index]}"
+                prepare(situation)
+                stopRestoreAt(index) { SimulatedProcessKill(it) }
+                startUp()
+                assertEquals(label, before, snapshot())
+                assertFalse(label, BackupRestore.recoveryPending(dbFile, filesDir))
+            }
+        }
+    }
+
+    @Test
+    fun everyFailureBeforeTheSwapFinishedPutsBackExactlyWhatWasThereAtOnce() {
+        for (situation in situations) {
+            prepare(situation)
+            val before = snapshot()
+            val steps = restoreSteps()
+            for (index in 0 until steps.indexOf("done")) {
+                prepare(situation)
+                stopRestoreAt(index) { IOException("the disk said no") }
+                assertEquals("$situation, failed at $index ${steps[index]}", before, snapshot())
+            }
+        }
+    }
+
+    @Test
+    fun aStopDuringTheRollbackIsFinishedAtTheNextStart() {
+        for (situation in situations) {
+            prepare(situation)
+            val before = snapshot()
+            val steps = restoreSteps()
+            for (first in listOf("db-aside", "sidecar-aside", "db-in", "verified", "files-parked", "files-in")) {
+                prepare(situation)
+                stopRestoreAt(steps.indexOf(first)) { SimulatedProcessKill(it) }
+                val rollback = recoverySteps()
+                assertTrue(first, "rollback-db" in rollback)
+                assertEquals("$situation, $first", before, snapshot())
+                for (second in rollback.indices) {
+                    prepare(situation)
+                    stopRestoreAt(steps.indexOf(first)) { SimulatedProcessKill(it) }
+                    stopRecoveryAt(second)
+                    startUp()
+                    assertEquals("$situation, $first then $second ${rollback[second]}", before, snapshot())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun everyStopAfterTheSwapFinishedKeepsTheRestoredDataAndClearsTheRest() {
+        for (situation in situations) {
+            prepare(situation)
+            val steps = restoreSteps()
+            val after = snapshot()
+            for (index in steps.indexOf("done") until steps.size) {
+                prepare(situation)
+                stopRestoreAt(index) { SimulatedProcessKill(it) }
+                startUp()
+                assertEquals("$situation, stopped at $index ${steps[index]}", after, snapshot())
+            }
+        }
+    }
+
+    @Test
+    fun aRestoreThatCannotBeMarkedAsDonePutsTheOldFilesBackToo() {
+        prepare("everything")
+        val before = snapshot()
+        val blocker = File(tmp, "$RESTORE_JOURNAL_NAME.tmp")
+        try {
+            BackupRestore.restore(validated(), dbFile, filesDir, onStep = { if (it == "files-in") blocker.mkdirs() })
+            fail("expected failure")
+        } catch (_: IOException) {
+        }
+        assertTrue(blocker.delete())
+        assertEquals(before, snapshot())
+    }
+
+    @Test
+    fun aHalfCopiedBackupIsClearedAtTheNextStart() {
+        prepare("everything")
+        val before = snapshot()
+        killAt("staging")
+        FileOps.partOf(File(dbFile.path + ".restore")).writeText("half")
+        assertEquals(RestoreRecovery.DiscardedStaging, startUp())
+        assertEquals(before, snapshot())
+    }
+
     @Test
     fun aKillAfterTheRestoreSucceededFinishesIt() {
         for (step in listOf("done", "cleaning")) {

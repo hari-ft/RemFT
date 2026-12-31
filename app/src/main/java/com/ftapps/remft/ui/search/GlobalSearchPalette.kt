@@ -61,6 +61,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -235,7 +236,7 @@ fun GlobalSearchPalette(
         }
         if (!short) {
             PaletteFooter(
-                count = if (searching && !loading) stringResource(R.string.search_global_resultCount).fill("count" to total) else "",
+                count = if (searching && !loading) pluralStringResource(R.plurals.search_global_resultCount, total, total) else "",
                 showKeys = wide && entries.isNotEmpty(),
             )
         }

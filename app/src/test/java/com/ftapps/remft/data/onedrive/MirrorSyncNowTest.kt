@@ -87,7 +87,7 @@ class MirrorSyncNowTest {
         FileMirror(sql, remote, filesDir, rig.store, clock = { rig.now }, log = BackupLog.None, stopRequested = { locks.isHeld(WorkLockNames.RESTORE) })
     }
 
-    private fun sync(): MirrorSyncNow {
+    private fun sync(continueLater: () -> Unit = {}): MirrorSyncNow {
         val auth = rig.auth()
         val turn = AutoBackupTurn(
             store = rig.store,
@@ -102,7 +102,68 @@ class MirrorSyncNowTest {
             lockWait = Duration.ofSeconds(2),
         )
         val downloads = MirrorDownloads(mirror, auth, rig.store, { locks }, scope, startDelay = Duration.ZERO, backoff = listOf(Duration.ofHours(1)), log = BackupLog.None)
-        return MirrorSyncNow(rig.store, auth, turn, mirror, downloads, scope, log = BackupLog.None)
+        return MirrorSyncNow(rig.store, auth, turn, mirror, downloads, scope, continueLater, log = BackupLog.None)
+    }
+
+    private fun renameBothFiles() {
+        sql.exec("UPDATE file_rows SET name = 'bill.png' WHERE id = 'F1'")
+        sql.exec("UPDATE file_rows SET name = 'guide.txt' WHERE id = 'F2'")
+    }
+
+    @Test
+    fun aSyncThatRunsOutOfTimeWhileMovingSaysSoAndTheRestFollows() = runBlocking {
+        sync().run()
+        val synced = rig.store.get(SettingKeys.MirrorLastSync.name)
+        renameBothFiles()
+        remote.onMove = { rig.now = rig.now.plus(AutoBackupTurn.BUDGET).plusSeconds(1) }
+        var later = 0
+        val result = sync(continueLater = { later++ }).run()
+        assertEquals(SyncNowResult.StoppedEarly(0, 0), result)
+        assertEquals("Stopped early — the rest will sync on its own", SyncNowText.message(resources, result))
+        assertEquals(1, later)
+        assertEquals(1, remote.moves)
+        assertEquals(synced, rig.store.get(SettingKeys.MirrorLastSync.name))
+
+        remote.onMove = null
+        val rest = mirror.catchUp()
+        assertFalse(rest.stopped)
+        assertEquals(1, rest.moved)
+        assertEquals(listOf("Files/Docs/guide (F2).txt", "Files/Tasks/Pay rent/bill (F1).png"), remote.paths().sorted())
+        assertEquals(SyncNowResult.UpToDate, sync(continueLater = { later++ }).run())
+        assertEquals(1, later)
+    }
+
+    @Test
+    fun aSyncThatRunsOutOfTimeWhileCleaningUpSaysSo() = runBlocking {
+        sync().run()
+        sql.exec("DELETE FROM file_rows")
+        remote.onMove = { rig.now = rig.now.plus(AutoBackupTurn.BUDGET).plusSeconds(1) }
+        var later = 0
+        assertEquals(SyncNowResult.StoppedEarly(0, 0), sync(continueLater = { later++ }).run())
+        assertEquals(1, later)
+        assertTrue(remote.deletes.isEmpty())
+    }
+
+    @Test
+    fun aFileThatCannotBeDownloadedIsNotCalledUpToDate() = runBlocking {
+        sync().run()
+        File(filesDir, "01F1.png").delete()
+        remote.failDownloads[mirror.rows().getValue("01F1.png").itemId!!] = OneDriveErrors.ERROR
+        val result = sync().run()
+        assertEquals(SyncNowResult.Synced(failed = 1), result)
+        assertEquals("Synced: 1 failed", SyncNowText.message(resources, result))
+        remote.failDownloads.clear()
+        assertEquals(SyncNowResult.Synced(downloaded = 1), sync().run())
+    }
+
+    @Test
+    fun aFullPhoneSaysSoInsteadOfNoInternet() = runBlocking {
+        sync().run()
+        File(filesDir, "01F1.png").delete()
+        remote.failDownloads[mirror.rows().getValue("01F1.png").itemId!!] = OneDriveErrors.PHONE_FULL
+        val result = sync().run()
+        assertEquals(SyncNowResult.Failed(OneDriveErrors.PHONE_FULL), result)
+        assertEquals("Couldn’t sync: not enough space on the phone", SyncNowText.message(resources, result))
     }
 
     @Test

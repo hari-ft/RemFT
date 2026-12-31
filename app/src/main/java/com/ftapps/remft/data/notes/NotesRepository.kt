@@ -19,6 +19,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flatMapLatest
@@ -54,7 +56,18 @@ class NotesRepository(
 
     val generation: Int get() = holder.generation
 
-    private fun database(from: Int?): RemftDatabase = if (from == null) holder.db else holder.dbOf(from)
+    private suspend fun <T> write(from: Int?, block: suspend (RemftDatabase) -> T): T {
+        if (from == null) return block(holder.db)
+        while (true) {
+            val db = holder.dbAfterRestore(from)
+            try {
+                return block(db)
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                if (holder.generationOf(db) != null) throw e
+            }
+        }
+    }
 
     fun beforeRestore(save: suspend () -> Unit): AutoCloseable = holder.beforeRestore(save)
 
@@ -105,30 +118,32 @@ class NotesRepository(
             createdAt = at,
             updatedAt = at,
         )
-        val db = database(from)
-        db.withTransaction { db.notesDao().insert(note) }
+        write(from) { db ->
+            db.withTransaction { if (db.notesDao().get(id) == null) db.notesDao().insert(note) }
+        }
         id
     }
 
     suspend fun update(id: String, patch: NotePatch, from: Int? = null): Boolean = withContext(Dispatchers.IO) {
-        val db = database(from)
-        db.withTransaction {
-            val dao = db.notesDao()
-            val current = dao.get(id) ?: return@withTransaction false
-            var next = current.copy(updatedAt = stamp())
-            if (patch.title != null) {
-                val saved = titleFor(patch.title)
-                next = next.copy(title = saved, titleFold = Fold.searchText(saved))
+        write(from) { db ->
+            db.withTransaction {
+                val dao = db.notesDao()
+                val current = dao.get(id) ?: return@withTransaction false
+                var next = current.copy(updatedAt = stamp())
+                if (patch.title != null) {
+                    val saved = titleFor(patch.title)
+                    next = next.copy(title = saved, titleFold = Fold.searchText(saved))
+                }
+                if (patch.replaceMarkdown || patch.markdown != null) {
+                    val plain = NoteText.plainTextFromMarkdown(patch.markdown)
+                    next = next.copy(contentMarkdown = patch.markdown, plainText = plain, bodyFold = Fold.searchText(plain))
+                }
+                if (!NoteText.fits(next.title, next.contentMarkdown.orEmpty(), current.title, current.contentMarkdown.orEmpty())) throw NoteTooBig()
+                if (patch.isPinned != null) next = next.copy(isPinned = patch.isPinned)
+                if (patch.isArchived != null) next = next.copy(isArchived = patch.isArchived)
+                dao.update(next)
+                true
             }
-            if (patch.replaceMarkdown || patch.markdown != null) {
-                val plain = NoteText.plainTextFromMarkdown(patch.markdown)
-                next = next.copy(contentMarkdown = patch.markdown, plainText = plain, bodyFold = Fold.searchText(plain))
-            }
-            if (!NoteText.fits(next.title, next.contentMarkdown.orEmpty(), current.title, current.contentMarkdown.orEmpty())) throw NoteTooBig()
-            if (patch.isPinned != null) next = next.copy(isPinned = patch.isPinned)
-            if (patch.isArchived != null) next = next.copy(isArchived = patch.isArchived)
-            dao.update(next)
-            true
         }
     }
 

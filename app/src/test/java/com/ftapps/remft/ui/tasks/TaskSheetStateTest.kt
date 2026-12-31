@@ -9,6 +9,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
@@ -23,6 +24,8 @@ import com.ftapps.remft.ui.theme.RemftTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -96,6 +99,57 @@ class TaskSheetStateTest {
         assertEquals("0", first["is_urgent"])
         assertEquals("2026-11-21T04:30:00.000Z", first["due_at"])
         assertEquals("2026-11-21T04:30:00.000Z", first["remind_at"])
+    }
+
+    @Test
+    fun aClearedReminderStaysClearedWhenTheDueTimeChangesEvenAfterRecreation() {
+        var closed = false
+        val tester = restorable { TaskCreateSheet(onDismiss = { closed = true }, initialDue = LocalDateTime.of(2026, 11, 21, 10, 0)) }
+        waitFor { compose.onAllNodesWithTagCount("task-sheet-remind-clear") == 1 }
+        compose.onNodeWithTag("task-sheet-title").performTextReplacement("Pay rent")
+        compose.onNodeWithTag("task-sheet-remind-clear").performScrollTo().performClick()
+        waitFor { compose.onAllNodesWithTagCount("task-sheet-remind-clear") == 0 }
+
+        tester.emulateSavedInstanceStateRestore()
+
+        waitFor { compose.onAllNodesWithTagCount("task-sheet-due-time") == 1 }
+        compose.onNodeWithTag("task-sheet-due-time").performScrollTo().performClick()
+        waitFor { compose.onAllNodesWithTagCount("time-picker-ok") == 1 }
+        compose.onNodeWithText("PM").performClick()
+        compose.onNodeWithTag("time-picker-ok").performClick()
+        waitFor { compose.onAllNodesWithTagCount("time-picker-ok") == 0 }
+        assertEquals(0, compose.onAllNodesWithTagCount("task-sheet-remind-clear"))
+        compose.onNodeWithTag("task-sheet-create").performClick()
+        waitFor { closed && tasks.query("SELECT id FROM tasks").size == 1 }
+        val row = tasks.query("SELECT due_at, remind_at FROM tasks").single()
+        assertEquals("2026-11-21T16:30:00.000Z", row["due_at"])
+        assertNull(row["remind_at"])
+    }
+
+    @Test
+    fun onlyAReminderClearedByHandStopsTheAutomaticOne() {
+        val now = LocalDateTime.of(2026, 11, 20, 10, 0)
+        val due = LocalDateTime.of(2026, 11, 21, 10, 0)
+        val state = TaskSheetState.forCreate(due, now)
+        assertEquals(due.minusHours(1), state.remindAt)
+        state.changeDue(due.plusHours(2), now)
+        assertEquals(due.plusHours(1), state.remindAt)
+        state.changeDue(null, now)
+        assertNull(state.remindAt)
+        state.changeDue(due, now)
+        assertEquals(due.minusHours(1), state.remindAt)
+
+        state.changeRemindByHand(null)
+        state.changeDue(due.plusHours(2), now)
+        assertNull(state.remindAt)
+        state.changeDue(null, now)
+        state.changeDue(due, now)
+        assertNull(state.remindAt)
+
+        state.changeRemindByHand(due.minusMinutes(5))
+        state.changeDue(due.plusHours(2), now)
+        assertEquals(due.minusMinutes(5), state.remindAt)
+        assertFalse(state.remindCleared)
     }
 
     @Test

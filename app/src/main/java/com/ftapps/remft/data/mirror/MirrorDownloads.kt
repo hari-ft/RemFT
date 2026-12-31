@@ -10,6 +10,7 @@ import com.ftapps.remft.domain.backup.lock.WorkLockHold
 import com.ftapps.remft.domain.backup.lock.WorkLockNames
 import com.ftapps.remft.domain.backup.lock.WorkLocks
 import com.ftapps.remft.domain.settings.SettingKeys
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -139,10 +140,13 @@ class MirrorDownloads(
                 error = e.code
                 if (e.code == OneDriveErrors.MIRROR_MISSING) notFound++
                 if (e.code in STOP_CODES) break
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 failed++
-                error = OneDriveErrors.UNKNOWN
-                log.warn("mirror.download_failed", e)
+                error = OneDriveErrors.codeOf(e, OneDriveErrors.UNKNOWN)
+                log.warn("mirror.download_failed", e, mapOf("code" to error))
+                if (error in STOP_CODES) break
             }
         }
         log.info("mirror.downloads", mapOf("done" to done, "failed" to failed, "notFound" to notFound))
@@ -202,8 +206,7 @@ class MirrorDownloads(
             OneDriveErrors.OFFLINE,
             OneDriveErrors.RECONNECT,
             OneDriveErrors.SIGNED_OUT,
-            OneDriveErrors.ERROR,
-            OneDriveErrors.DENIED,
+            OneDriveErrors.PHONE_FULL,
         )
     }
 }

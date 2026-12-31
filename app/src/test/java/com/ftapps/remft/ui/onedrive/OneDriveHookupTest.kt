@@ -32,6 +32,7 @@ import com.ftapps.remft.data.onedrive.OneDriveSignIn
 import com.ftapps.remft.data.onedrive.OneDriveTriggers
 import com.ftapps.remft.data.onedrive.WakeBooker
 import com.ftapps.remft.domain.backup.BackupLog
+import com.ftapps.remft.domain.backup.lock.WorkLockNames
 import com.ftapps.remft.domain.backup.lock.WorkLocks
 import com.ftapps.remft.domain.backup.mirror.MirrorState
 import com.ftapps.remft.domain.settings.SettingKey
@@ -173,8 +174,13 @@ class OneDriveHookupTest {
 
     private fun accountRequestFails() = server.enqueue(MockResponse().setResponseCode(403))
 
-    private fun bothFilesAreInTheOneDriveOf(account: String) {
+    private fun confirmedAs(account: String) {
         save(SettingKeys.OneDriveAccount, account)
+        save(SettingKeys.OneDriveAccountChecked, account)
+    }
+
+    private fun bothFilesAreInTheOneDriveOf(account: String) {
+        confirmedAs(account)
         save(SettingKeys.MirrorAccount, account)
         holder.db.openHelper.writableDatabase.execSQL(
             "INSERT INTO file_mirrors (local_path, sha256, size_bytes, state, remote_path, item_id, attempts) VALUES " +
@@ -194,7 +200,7 @@ class OneDriveHookupTest {
     @Test
     fun turningSyncOnUploadsTheFilesWithoutAnotherTap() {
         rig.tokens.write("REFRESH")
-        save(SettingKeys.OneDriveAccount, "first@example.com")
+        confirmedAs("first@example.com")
         open(mirrorDelay = SOON)
         tap("auto-backup-onedrive-switch")
         waitFor { setting(SettingKeys.MirrorLastSync) != null }
@@ -212,7 +218,7 @@ class OneDriveHookupTest {
         accountRequestFails()
         open(mirrorDelay = SOON)
         tap("auto-backup-onedrive-connect")
-        waitFor { server.requestCount == 2 }
+        waitFor { server.requestCount == 2 && !locks.isHeld(WorkLockNames.ONEDRIVE_WORK) }
         assertEquals(OneDriveAuth.TRUE, setting(SettingKeys.OneDriveOn))
         assertNull(setting(SettingKeys.OneDriveAccount))
         assertNull(setting(SettingKeys.MirrorLastSync))

@@ -8,6 +8,7 @@ import com.ftapps.remft.data.db.DatabaseSource
 import com.ftapps.remft.data.db.entity.ChecklistItemEntity
 import com.ftapps.remft.data.db.entity.NoteEntity
 import com.ftapps.remft.data.db.entity.SeriesSkipEntity
+import com.ftapps.remft.data.db.entity.TaskEntity
 import com.ftapps.remft.data.identity.LocalIdentityRepository
 import com.ftapps.remft.data.repeat.SeriesEdits
 import com.ftapps.remft.data.repeat.TaskSeriesHooks
@@ -44,6 +45,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.util.concurrent.ConcurrentHashMap
 
 data class TaskDetail(val task: Task, val checklist: List<ChecklistItem>)
 
@@ -56,6 +58,10 @@ class TasksRepository(
     private val seriesHooks: TaskSeriesHooks? = null,
     private val timeChanges: Flow<Unit> = emptyFlow(),
 ) {
+    private class Completion(val completedAt: String?, val statusBefore: String)
+
+    private val completions = ConcurrentHashMap<String, Completion>()
+
     private val dao: TasksDao get() = database().tasksDao()
 
     val zone: ZoneId get() = clock.zone
@@ -133,6 +139,7 @@ class TasksRepository(
             val updated = TaskRules.update(TaskMapping.toDomain(previous), patch, now(), zone)
             val saved = TaskMapping.toEntity(updated, previous)
             dao.updateTask(saved)
+            rememberCompletion(previous, saved)
             val removed = seriesHooks?.afterTaskUpdate(previous, saved, scope?.let { SeriesEdits.fromPatch(patch, saved.title) }, scope).orEmpty()
             if (patch.touchesAlarms) {
                 val snoozed = dao.snoozedReminders(id).mapNotNull { row ->
@@ -146,8 +153,20 @@ class TasksRepository(
         seriesHooks?.discardBytes(doomed)
     }
 
+    private fun rememberCompletion(previous: TaskEntity, saved: TaskEntity) {
+        if (saved.status == previous.status) return
+        if (saved.status == TaskStatus.Completed.db && TaskStatus.parse(previous.status)?.isTerminal == false) {
+            completions[saved.id] = Completion(saved.completedAt, previous.status)
+        } else {
+            completions.remove(saved.id)
+        }
+    }
+
+    private suspend fun statusBeforeCompletion(id: String): String =
+        completions[id]?.takeIf { it.completedAt == dao.task(id)?.completedAt }?.statusBefore ?: TaskStatus.Open.db
+
     suspend fun setCompleted(id: String, completed: Boolean) =
-        update(id, TaskPatch(status = if (completed) TaskStatus.Completed.db else TaskStatus.Open.db))
+        update(id, TaskPatch(status = if (completed) TaskStatus.Completed.db else statusBeforeCompletion(id)))
 
     suspend fun muteAlarms(id: String, muted: Boolean) =
         update(id, TaskPatch(alarmsMutedAt = Change(if (muted) now() else null)))
@@ -230,7 +249,7 @@ class TasksRepository(
                     id = Ulid.next(clock.millis()),
                     taskId = taskId,
                     title = trimmed,
-                    sortOrder = existing.size,
+                    sortOrder = (existing.maxOfOrNull { it.sortOrder } ?: -1) + 1,
                     createdAt = stamp,
                     updatedAt = stamp,
                 ),

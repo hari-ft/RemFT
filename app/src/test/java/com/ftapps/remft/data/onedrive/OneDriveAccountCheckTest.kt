@@ -4,9 +4,13 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.ftapps.remft.domain.backup.BackupLog
 import com.ftapps.remft.domain.settings.SettingKey
 import com.ftapps.remft.domain.settings.SettingKeys
+import com.ftapps.remft.testing.UnreadableSettings
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -38,6 +42,12 @@ class OneDriveAccountCheckTest {
 
     private suspend fun setting(key: SettingKey): String? = rig.store.get(key.name)
 
+    private suspend fun shown(): String? = AutoBackupHealth.snapshots(rig.store, flowOf(true)).first().account
+
+    private suspend fun confirmedAs(name: String) {
+        rig.store.setAll(mapOf(SettingKeys.OneDriveAccount.name to name, SettingKeys.OneDriveAccountChecked.name to name))
+    }
+
     private suspend fun codeOf(block: suspend () -> Unit): String {
         try {
             block()
@@ -50,13 +60,62 @@ class OneDriveAccountCheckTest {
 
     @Test
     fun aKnownAccountIsNeverAskedForAgain() = runBlocking {
-        rig.store.set(SettingKeys.OneDriveAccount.name, "first@example.com")
+        confirmedAs("first@example.com")
+        assertEquals("first@example.com", shown())
         checked.catchUp()
         checked.planForBackup(rig.now)
         assertEquals(1, mirror.catchUps)
         assertEquals(0, asked)
         assertTrue(adopted.isEmpty())
         assertNull(setting(SettingKeys.MirrorAccount))
+    }
+
+    @Test
+    fun aNameSavedByAnOlderVersionIsNotShownUntilOneDriveConfirmsIt() = runBlocking {
+        rig.store.set(SettingKeys.OneDriveAccount.name, "first@example.com")
+        assertNull(shown())
+        answer = { throw OneDriveException(OneDriveErrors.OFFLINE) }
+        assertEquals(OneDriveErrors.OFFLINE, codeOf { checked.catchUp() })
+        assertNull(shown())
+        assertEquals("first@example.com", setting(SettingKeys.MirrorAccount))
+
+        answer = { "second@example.com" }
+        checked.catchUp()
+        assertEquals("second@example.com", shown())
+        assertEquals(listOf("second@example.com"), adopted)
+        checked.catchUp()
+        assertEquals(2, asked)
+    }
+
+    @Test
+    fun aNameSavedByAnOlderVersionThatIsRightIsShownAgain() = runBlocking {
+        rig.store.set(SettingKeys.OneDriveAccount.name, "first@example.com")
+        rig.store.set(SettingKeys.MirrorAccount.name, "first@example.com")
+        checked.catchUp()
+        assertEquals("first@example.com", shown())
+        assertEquals("first@example.com", setting(SettingKeys.MirrorAccount))
+        assertEquals(1, asked)
+    }
+
+    @Test
+    fun disconnectingWhileTheNameIsAskedForKeepsNoName() = runBlocking {
+        answer = {
+            runBlocking { account.forget() }
+            "first@example.com"
+        }
+        assertEquals(OneDriveErrors.SIGNED_OUT, codeOf { checked.catchUp() })
+        assertEquals(0, mirror.catchUps)
+        assertNull(setting(SettingKeys.OneDriveAccount))
+        assertNull(shown())
+    }
+
+    @Test
+    fun aSignInThatCannotClearTheOldNameIsRefused() = runBlocking {
+        val broken = OneDriveAccountCheck(UnreadableSettings.store(), { answer() }, { adopt(it) }, BackupLog.None)
+        var connected = false
+        assertEquals(OneDriveErrors.SIGN_IN_FAILED, codeOf { broken.signIn { connected = true } })
+        assertFalse(connected)
+        assertFalse(broken.forget())
     }
 
     @Test
@@ -98,11 +157,13 @@ class OneDriveAccountCheckTest {
 
     @Test
     fun signingInAgainForgetsTheNameButKeepsWhoOwnsTheMirror() = runBlocking {
-        rig.store.set(SettingKeys.OneDriveAccount.name, "first@example.com")
+        confirmedAs("first@example.com")
         var namedWhileConnecting: String? = "not connected"
         account.signIn { namedWhileConnecting = setting(SettingKeys.OneDriveAccount) }
         assertNull(namedWhileConnecting)
         assertNull(setting(SettingKeys.OneDriveAccount))
+        assertNull(setting(SettingKeys.OneDriveAccountChecked))
+        assertNull(shown())
         assertEquals("first@example.com", setting(SettingKeys.MirrorAccount))
     }
 

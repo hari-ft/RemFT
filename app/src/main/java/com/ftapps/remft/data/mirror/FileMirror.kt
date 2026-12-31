@@ -30,6 +30,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
@@ -45,6 +46,7 @@ data class MirrorCatchUp(
     val moved: Int = 0,
     val errors: Set<String> = emptySet(),
     val deleted: Int = 0,
+    val stopped: Boolean = false,
 )
 
 enum class MirrorPhase { Folders, Moving, Uploading, Checking, Downloading }
@@ -179,7 +181,7 @@ class FileMirror(
         var todo: List<Pair<String, String>>? = null
         var done = 0
         val tried = HashSet<String>()
-        fun result(stoppedBy: String? = null, remaining: Int = 0) = MirrorCatchUp(
+        fun result(stoppedBy: String? = null, remaining: Int = 0, stopped: Boolean = false) = MirrorCatchUp(
             uploaded = uploaded,
             failed = uploadFailed + pass.failed,
             remaining = remaining,
@@ -188,6 +190,7 @@ class FileMirror(
             moved = pass.foldersMoved + pass.filesMoved,
             errors = errors,
             deleted = pass.recycled,
+            stopped = stopped,
         )
         fun placedLog() {
             if (pass.foldersMoved > 0 || pass.filesMoved > 0) {
@@ -244,7 +247,7 @@ class FileMirror(
         } catch (stop: MirrorStop) {
             placedLog()
             val left = todo?.let { it.size - done } ?: pendingUploads()
-            return result(stop.code, left)
+            return result(stop.code, left, stopped = stop.code == null)
         } finally {
             withContext(NonCancellable) { pass.flush() }
         }
@@ -264,7 +267,7 @@ class FileMirror(
         val file = local(storedName)
         val hashes = try {
             io { hashFile(file) }
-        } catch (e: java.io.IOException) {
+        } catch (e: IOException) {
             log.warn("mirror.upload_failed", e, mapOf("code" to OneDriveErrors.LOCAL_GONE))
             return false
         }
@@ -471,13 +474,7 @@ class FileMirror(
             io { FileOps.deleteFileIfExists(part) }
             throw OneDriveException(OneDriveErrors.MIRROR_DAMAGED)
         }
-        io {
-            target.parentFile?.mkdirs()
-            if (!part.renameTo(target)) {
-                part.copyTo(target, overwrite = true)
-                FileOps.deleteFileIfExists(part)
-            }
-        }
+        io { land(part, target) }
         val movedId = found.itemId?.takeIf { it != d.row.itemId }
         val movedPath = found.path?.takeIf { it != d.row.remotePath }
         if (movedId != null || movedPath != null) {
@@ -496,6 +493,18 @@ class FileMirror(
             }
         }
         return target
+    }
+
+    private fun land(part: File, target: File) {
+        try {
+            target.parentFile?.let { FileOps.ensureDir(it) }
+            FileOps.move(part, target)
+        } catch (e: IOException) {
+            runCatching { FileOps.deleteFileIfExists(part) }
+            val code = OneDriveErrors.codeOf(e, OneDriveErrors.PHONE_WRITE)
+            log.warn("mirror.download_not_saved", e, mapOf("code" to code))
+            throw OneDriveException(code)
+        }
     }
 
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }

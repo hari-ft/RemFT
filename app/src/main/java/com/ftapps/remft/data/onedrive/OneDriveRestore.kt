@@ -4,6 +4,7 @@ import com.ftapps.remft.data.backup.AndroidBackupLog
 import com.ftapps.remft.data.backup.RestoredFilesFetcher
 import com.ftapps.remft.data.mirror.FileMirror
 import com.ftapps.remft.data.mirror.FileMirrorSql
+import com.ftapps.remft.data.mirror.MirrorDownloads
 import com.ftapps.remft.data.prefs.SettingsStore
 import com.ftapps.remft.domain.backup.BackupLog
 import com.ftapps.remft.domain.backup.BackupNames
@@ -80,10 +81,11 @@ class OneDriveRestoredFiles(
                     onProgress(done, pending.size)
                 } catch (e: OneDriveException) {
                     failed++
-                    if (e.code == OneDriveErrors.OFFLINE || e.code in OneDriveErrors.reconnectCodes) break
+                    if (e.code in MirrorDownloads.STOP_CODES) break
                 } catch (e: Exception) {
                     failed++
                     log.warn("backup.restore_file_failed", e)
+                    if (OneDriveErrors.codeOf(e, OneDriveErrors.UNKNOWN) in MirrorDownloads.STOP_CODES) break
                 }
             }
             if (failed == 0 && done == pending.size) store.remove(SettingKeys.MirrorDownloadsPending.name)

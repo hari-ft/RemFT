@@ -170,4 +170,35 @@ class QuickRangeTest {
         assertNull(kept.dueAt)
         assertEquals(text, kept.title)
     }
+
+    @Test
+    fun `a repeat with no day left before its end stays a repeat with one date`() {
+        val friday = parse("Gym every monday until friday")
+        assertEquals(QuickRepeatEnd.Until("2027-01-08"), friday.repeat?.end)
+        assertEquals(LocalDateTime.of(2027, 1, 4, 13, 27), friday.dueAt)
+        assertEquals("Gym", friday.title)
+        assertEquals(listOf(QuickTokenKind.Repeat), friday.chips.map { it.kind })
+        assertEquals(listOf("2027-01-04"), Recurrence.expand(RepeatRule.fromJson(friday.repeat!!.toJson())!!, anchor = "2027-01-04"))
+
+        val calendarDay = parse("Gym every monday until 1 jan")
+        assertEquals(QuickRepeatEnd.Until("2027-01-04"), calendarDay.repeat?.end)
+        assertEquals(LocalDateTime.of(2027, 1, 4, 13, 27), calendarDay.dueAt)
+    }
+
+    @Test
+    fun `an end that already has a day before it is not moved`() {
+        val monday = LocalDateTime.of(2026, 12, 28, 8, 0)
+        val ahead = parse("Gym every monday 9am until friday", at = monday)
+        assertEquals(QuickRepeatEnd.Until("2027-01-01"), ahead.repeat?.end)
+        assertEquals(LocalDateTime.of(2026, 12, 28, 9, 0), ahead.dueAt)
+        val passed = parse("Gym every monday 9am until friday", at = monday.withHour(10))
+        assertEquals(QuickRepeatEnd.Until("2027-01-08"), passed.repeat?.end)
+        assertEquals(LocalDateTime.of(2027, 1, 4, 9, 0), passed.dueAt)
+    }
+
+    @Test
+    fun `the word before a start date goes with it`() {
+        assertEquals("Rent", parse("Rent every month 2pm from 15 jan until 20 mar").title)
+        assertEquals("Water plants", parse("Water plants every day from 15 jan").title)
+    }
 }

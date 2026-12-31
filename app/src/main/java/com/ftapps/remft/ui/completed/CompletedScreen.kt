@@ -43,9 +43,11 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ftapps.remft.R
 import com.ftapps.remft.data.alarm.AppLogs
 import com.ftapps.remft.data.db.entity.TaskEntity
+import com.ftapps.remft.data.tasks.PendingDeletes
 import com.ftapps.remft.domain.settings.DateFormatId
 import com.ftapps.remft.domain.text.fill
 import com.ftapps.remft.domain.time.DateFormats
@@ -135,6 +137,7 @@ fun CompletedScreen(onBack: () -> Unit, onOpenTask: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     var pages by rememberSaveable { mutableIntStateOf(1) }
     val tasks by remember(env, pages) { env?.files?.watchCompleted(pages * CompletedArchive.PAGE_SIZE) ?: flowOf(emptyList()) }.collectAsState(null)
+    val pendingDeletes by tasksEnv.pendingDeletes.ids.collectAsStateWithLifecycle()
     val zone = tasksEnv.repository.zone
     val reopened = stringResource(R.string.completed_reopened)
     val couldNotUpdate = stringResource(R.string.task_couldNotUpdate)
@@ -153,9 +156,10 @@ fun CompletedScreen(onBack: () -> Unit, onOpenTask: (String) -> Unit) {
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
             val loaded = tasks
+            val visible = remember(loaded, pendingDeletes) { PendingDeletes.without(loaded.orEmpty(), pendingDeletes) { it.id } }
             when {
                 loaded == null -> CircularProgressIndicator(Modifier.padding(Space.x8))
-                loaded.isEmpty() -> IllustratedEmptyState(EmptyIllustration.Completed,
+                visible.isEmpty() -> IllustratedEmptyState(EmptyIllustration.Completed,
                     
                     stringResource(R.string.completed_emptyTitle),
                     stringResource(R.string.completed_emptyBody),
@@ -164,7 +168,7 @@ fun CompletedScreen(onBack: () -> Unit, onOpenTask: (String) -> Unit) {
                 else -> {
                     val format = env?.let { rememberDateFormat(it) } ?: DateFormatId.System
                     val today = tasksEnv.repository.now().atZone(zone).toLocalDate()
-                    val rows = remember(loaded, zone) { CompletedArchive.rows(loaded, zone) }
+                    val rows = remember(visible, zone) { CompletedArchive.rows(visible, zone) }
                     val positions = remember(rows) { itemPositions(rows) }
                     val listState = rememberLazyListState()
                     val lastVisible by remember { derivedStateOf { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 } }

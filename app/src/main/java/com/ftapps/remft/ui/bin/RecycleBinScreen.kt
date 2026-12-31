@@ -258,7 +258,7 @@ private fun BinBody(padding: PaddingValues, snackbar: SnackbarHostState, items: 
             }
             val left = if (prefs.autoDelete && deleted != null) BinCountdown.daysLeft(deleted, prefs.days, now) else null
             val countdown = left?.let {
-                if (it < 1) stringResource(R.string.bin_goesToday) else stringResource(R.string.bin_daysLeft).fill("n" to it)
+                if (it < 1) stringResource(R.string.bin_goesToday) else pluralStringResource(R.plurals.bin_daysLeft, it, it)
             }
             BinRow(
                 id = item.id,

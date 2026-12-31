@@ -32,6 +32,7 @@ object SettingKeys {
     val BackupReminderDismissed = SettingKey("remft_backup_reminder_dismissed", null, false)
     val OneDriveOn = SettingKey("remft_auto_backup_onedrive_on", null, false)
     val OneDriveAccount = SettingKey("remft_auto_backup_onedrive_account", null, false)
+    val OneDriveAccountChecked = SettingKey("remft_auto_backup_onedrive_account_checked", null, false)
     val OneDriveReconnect = SettingKey("remft_auto_backup_onedrive_reconnect", null, false)
     val AutoBackupLastOk = SettingKey("remft_auto_backup_last_ok", null, false)
     val AutoBackupLastSize = SettingKey("remft_auto_backup_last_size", null, false)
@@ -57,7 +58,7 @@ object SettingKeys {
         NoteSourceStyling, BinEnabled, BinAutoDelete, BinDays, DeletedInOneDrive, AutoBackupSchedule, AutoBackupKeepDays,
         HomeCalendarVisible, TasksSort, InboxSort, NotesSort, FilesSort, NotesViewMode, OnboardingSeen,
         VoiceButtons, VoiceLanguage, VoicePreferOffline,
-        LocalWorkspaceId, LastBackupAt, BackupReminderDismissed, OneDriveOn, OneDriveAccount,
+        LocalWorkspaceId, LastBackupAt, BackupReminderDismissed, OneDriveOn, OneDriveAccount, OneDriveAccountChecked,
         OneDriveReconnect, AutoBackupLastOk, AutoBackupLastSize, AutoBackupPaused, AutoBackupDropAccepted,
         AutoBackupUnavailable, AutoBackupStatusOneDrive, AutoBackupWakeSlots, MirrorDownloadsPending,
         MirrorReviewSweptAt, MirrorFolders, MirrorBinLeftovers, MirrorAccount, MirrorLastSync, RestorePendingSettings, RestoreRolledBackAt, ExternalRecents, SearchRecent,

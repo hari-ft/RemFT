@@ -45,19 +45,21 @@ sealed interface SyncNowResult {
     data class Failed(val code: String) : SyncNowResult
 
     companion object {
-        private val clearCodes = setOf(OneDriveErrors.OTHER_ACCOUNT, OneDriveErrors.FULL, OneDriveErrors.OFFLINE)
+        private val clearCodes = setOf(OneDriveErrors.OTHER_ACCOUNT, OneDriveErrors.FULL, OneDriveErrors.OFFLINE, OneDriveErrors.PHONE_FULL)
 
         fun fromCode(code: String): SyncNowResult =
             if (code in OneDriveErrors.reconnectCodes) SignedOut else Failed(code)
 
-        fun of(run: MirrorCatchUp, downloaded: Int = 0, downloadError: String? = null): SyncNowResult {
+        fun of(run: MirrorCatchUp, downloaded: Int = 0, downloadError: String? = null, notDownloaded: Int = 0): SyncNowResult {
             run.stoppedBy?.let { return fromCode(it) }
             downloadError?.takeIf { it in OneDriveErrors.reconnectCodes || it in clearCodes }?.let { return fromCode(it) }
             clearCodes.firstOrNull { it in run.errors }?.let { return Failed(it) }
-            if (run.remaining > 0) return StoppedEarly(run.uploaded, run.remaining)
-            val synced = Synced(run.uploaded, run.moved, run.movedToReview, downloaded, run.failed, run.deleted)
+            if (stoppedEarly(run)) return StoppedEarly(run.uploaded, run.remaining)
+            val synced = Synced(run.uploaded, run.moved, run.movedToReview, downloaded, run.failed + notDownloaded, run.deleted)
             return if (synced == Synced()) UpToDate else synced
         }
+
+        fun stoppedEarly(run: MirrorCatchUp): Boolean = run.stopped || run.remaining > 0
     }
 }
 
@@ -122,7 +124,7 @@ class MirrorSyncNow(
             throw e
         } catch (e: Exception) {
             log.warn("mirror.sync_now_failed", e)
-            SyncNowResult.Failed(OneDriveErrors.UNKNOWN)
+            SyncNowResult.Failed(OneDriveErrors.codeOf(e, OneDriveErrors.UNKNOWN))
         }
         record(result)
         return result
@@ -130,13 +132,16 @@ class MirrorSyncNow(
 
     private suspend fun afterRun(run: MirrorCatchUp): SyncNowResult {
         if (run.stoppedBy != null) return SyncNowResult.of(run)
-        if (run.remaining > 0) continueLater()
+        if (SyncNowResult.stoppedEarly(run)) {
+            continueLater()
+            return SyncNowResult.of(run)
+        }
         val before = runCatching { mirror.pendingDownloads().size }.getOrDefault(0)
-        if (before == 0 || run.remaining > 0) return SyncNowResult.of(run)
+        if (before == 0) return SyncNowResult.of(run)
         downloads.start().join()
         val after = runCatching { mirror.pendingDownloads().size }.getOrDefault(before)
         val error = downloads.state.value.error
-        return SyncNowResult.of(run, (before - after).coerceAtLeast(0), error)
+        return SyncNowResult.of(run, (before - after).coerceAtLeast(0), error, if (error == null) 0 else after)
     }
 
     private fun record(result: SyncNowResult) {

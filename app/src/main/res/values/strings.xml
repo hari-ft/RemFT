@@ -35,7 +35,10 @@
     <string name="search_global_noResultsTitle">No results</string>
     <string name="search_global_noResultsBody">Nothing matches “{query}”.</string>
     <string name="search_global_createTask">Create task “{title}”</string>
-    <string name="search_global_resultCount">{count} results</string>
+    <plurals name="search_global_resultCount">
+        <item quantity="one">%d result</item>
+        <item quantity="other">%d results</item>
+    </plurals>
     <string name="search_global_groupCount">{shown} of {total}</string>
     <string name="search_global_groups_tasks">Tasks</string>
     <string name="search_global_groups_notes">Notes</string>
@@ -277,7 +280,15 @@
     <string name="note_noMatches">No matches</string>
     <string name="note_focusOn">Focus mode</string>
     <string name="note_focusOff">Focus off</string>
-    <string name="note_counts">{words} words · {characters} characters</string>
+    <string name="note_counts">{words} · {characters}</string>
+    <plurals name="note_wordCount">
+        <item quantity="one">%d word</item>
+        <item quantity="other">%d words</item>
+    </plurals>
+    <plurals name="note_characterCount">
+        <item quantity="one">%d character</item>
+        <item quantity="other">%d characters</item>
+    </plurals>
     <string name="note_saving">Saving…</string>
     <string name="note_saved">Saved</string>
     <string name="note_saveFailed">Not saved</string>
@@ -380,8 +391,14 @@
     <string name="backup_oneDriveDownloadFailed">The backup could not be downloaded. Nothing was changed.</string>
     <string name="backup_working">Preparing the backup…</string>
     <string name="backup_done">Backup ready — keep it somewhere safe.</string>
-    <string name="backup_doneNotAllHere">Backup ready — {n} files are still downloading from OneDrive, so this backup refers to their OneDrive copies instead of holding them.</string>
-    <string name="backup_doneSomeMissing">Backup ready — but {n} files are not in it: they are neither on this phone nor in OneDrive.</string>
+    <plurals name="backup_doneNotAllHere">
+        <item quantity="one">Backup ready — %d file is still downloading from OneDrive, so this backup refers to its OneDrive copy instead of holding it.</item>
+        <item quantity="other">Backup ready — %d files are still downloading from OneDrive, so this backup refers to their OneDrive copies instead of holding them.</item>
+    </plurals>
+    <plurals name="backup_doneSomeMissing">
+        <item quantity="one">Backup ready — but %d file is not in it: it is neither on this phone nor in OneDrive.</item>
+        <item quantity="other">Backup ready — but %d files are not in it: they are neither on this phone nor in OneDrive.</item>
+    </plurals>
     <string name="backup_cancelled">Backup not saved.</string>
     <string name="backup_failed">Backup failed: {error}</string>
     <string name="backup_restoreTitle">Replace everything on this phone?</string>
@@ -677,7 +694,10 @@
     <string name="time_ago_justNow">just now</string>
     <string name="time_ago_minutes">{n} min ago</string>
     <string name="time_ago_hours">{n} h ago</string>
-    <string name="time_ago_days">{n} days ago</string>
+    <plurals name="time_ago_days">
+        <item quantity="one">%d day ago</item>
+        <item quantity="other">%d days ago</item>
+    </plurals>
     <string name="bin_title">Recycle bin</string>
     <string name="bin_actions">Actions</string>
     <string name="bin_enabled">Keep deleted items</string>
@@ -712,7 +732,10 @@
     <string name="bin_kind_file">File</string>
     <string name="bin_kind_folder">Folder</string>
     <string name="bin_deletedOn">Deleted {date}</string>
-    <string name="bin_daysLeft">{n} days left</string>
+    <plurals name="bin_daysLeft">
+        <item quantity="one">%d day left</item>
+        <item quantity="other">%d days left</item>
+    </plurals>
     <string name="bin_goesToday">Deleted for good today</string>
     <string name="bin_toBin">It goes to the recycle bin — you can restore it from Settings → Your data → Recycle bin.</string>
     <string name="autoBackup_title">Automatic backup</string>
@@ -720,7 +743,10 @@
     <string name="autoBackup_off">Off</string>
     <string name="autoBackup_onNoneYet">On — no backup yet</string>
     <string name="autoBackup_lastOk">Last backup {date}</string>
-    <string name="autoBackup_lastOkIncomplete">Backed up {date} — {n} files couldn’t be included: they’re neither on this phone nor in OneDrive</string>
+    <plurals name="autoBackup_lastOkIncomplete">
+        <item quantity="one">Backed up {date} — %d file couldn’t be included: it’s neither on this phone nor in OneDrive</item>
+        <item quantity="other">Backed up {date} — %d files couldn’t be included: they’re neither on this phone nor in OneDrive</item>
+    </plurals>
     <string name="autoBackup_oneDrive">OneDrive</string>
     <string name="autoBackup_oneDriveConnect">Connect OneDrive</string>
     <string name="autoBackup_oneDriveSub">Sign in with your Microsoft account (work, school or personal) — backups go to Apps › RemFT in your OneDrive</string>

@@ -18,7 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-enum class OpenOutcome { Opened, Missing, Failed, NeedsOneDrive, Offline, FetchFailed }
+enum class OpenOutcome { Opened, Missing, Failed, NeedsOneDrive, Offline, NoSpace, FetchFailed }
 
 object FileOpener {
     private const val SHARED_FOLDER = "shared"
@@ -43,6 +43,7 @@ object FileOpener {
         OpenOutcome.Failed -> R.string.file_couldNotOpen
         OpenOutcome.NeedsOneDrive -> R.string.mirror_fetchNeedsOneDrive
         OpenOutcome.Offline -> R.string.mirror_fetchOffline
+        OpenOutcome.NoSpace -> R.string.mirror_fetchNoSpace
         OpenOutcome.FetchFailed -> R.string.mirror_fetchFailed
     }
 
@@ -52,6 +53,7 @@ object FileOpener {
     private fun outcomeOf(problem: FetchProblem): OpenOutcome = when (problem) {
         FetchProblem.NeedsOneDrive -> OpenOutcome.NeedsOneDrive
         FetchProblem.Offline -> OpenOutcome.Offline
+        FetchProblem.NoSpace -> OpenOutcome.NoSpace
         FetchProblem.Failed -> OpenOutcome.FetchFailed
     }
 

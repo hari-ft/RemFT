@@ -7,7 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -121,8 +119,8 @@ fun lookOf(id: MdActionId): ActionLook = when (id) {
 }
 
 @Composable
-fun FormattingToolbar(onAction: (MdActionId) -> Unit, counts: String, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
-    BoxWithConstraints(
+fun FormattingToolbar(onAction: (MdActionId) -> Unit, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
+    Box(
         modifier
             .fillMaxWidth()
             .padding(horizontal = Space.x3, vertical = Space.x1)
@@ -130,33 +128,20 @@ fun FormattingToolbar(onAction: (MdActionId) -> Unit, counts: String, modifier: 
             .background(RemftTheme.tonal.level2)
             .testTag("note-toolbar"),
     ) {
-        val countsMax = maxWidth * COUNTS_SHARE
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
-                val scroll = rememberScrollState()
-                Row(Modifier.weight(1f).edgeFade(scroll, Space.x6).horizontalScroll(scroll).padding(horizontal = Space.x1)) {
-                    MdActionId.entries.forEach { id ->
-                        val look = lookOf(id)
-                        RemftIconButton(label = stringResource(look.label), onClick = { onAction(id) }, modifier = Modifier.testTag("action-${id.name.lowercase()}")) {
-                            Icon(look.icon, contentDescription = stringResource(look.label))
-                        }
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
+            val scroll = rememberScrollState()
+            Row(Modifier.fillMaxWidth().edgeFade(scroll, Space.x6).horizontalScroll(scroll).padding(horizontal = Space.x1)) {
+                MdActionId.entries.forEach { id ->
+                    val look = lookOf(id)
+                    RemftIconButton(label = stringResource(look.label), onClick = { onAction(id) }, modifier = Modifier.testTag("action-${id.name.lowercase()}")) {
+                        Icon(look.icon, contentDescription = stringResource(look.label))
                     }
-                    trailing()
                 }
+                trailing()
             }
-            Text(
-                counts,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = countsMax).padding(start = Space.x2, end = Space.x4).testTag("note-counts"),
-            )
         }
     }
 }
-
-private const val COUNTS_SHARE = 0.3f
 
 private fun Modifier.edgeFade(state: ScrollState, length: Dp): Modifier = this
     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
@@ -445,7 +430,7 @@ fun CommandPalette(onPick: (MdActionId) -> Unit, onDismiss: () -> Unit) {
 private fun EditorPartsPreviewContent() {
     PreviewSurface {
         Column(verticalArrangement = Arrangement.spacedBy(Space.x3)) {
-            FormattingToolbar(onAction = {}, counts = "128 words")
+            FormattingToolbar(onAction = {})
             SlashSuggestions(listOf(MdActionId.H1, MdActionId.Todo, MdActionId.Table)) {}
             FindReplaceBar(text = "Plan the weekend plan", showReplace = true, onSelect = { _, _ -> }, onReplaceText = { _, _ -> }, onClose = {})
         }

@@ -22,11 +22,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import java.time.Instant
 
 class OldAppImportTest {
@@ -371,6 +373,15 @@ class OldAppImportTest {
     fun withoutAConverterAnOldAppBackupIsUnsupportedNotNewer() {
         val built = OldAppFixture.buildZip(File(root, "in"), opener)
         assertEquals(BackupErrorCode.OLD_APP_UNSUPPORTED, refused(built.zip, oldApp = null))
+    }
+
+    @Test
+    fun aPhoneThatRunsFullWhileConvertingIsNotCalledADamagedBackup() {
+        val built = OldAppFixture.buildZip(File(root, "in"), opener)
+        val full = IOException("write failed: ENOSPC (No space left on device)")
+        val failure = runCatching { validate(built.zip, oldApp = SqlOpener { throw full }) }.exceptionOrNull()
+        assertSame(full, failure)
+        assertTrue(scratch.listFiles().orEmpty().isEmpty())
     }
 
     @Test

@@ -372,4 +372,26 @@ class QuickParseTest {
         assertEquals("2027-07-24", day(parse("Trip 24/7/2027").dueAt))
         assertEquals("2026-11-15", day(parse("15.11 kitchen").dueAt))
     }
+
+    @Test
+    fun aLeadingWordIsPartOfTheChipAndComesBackWithIt() {
+        val options = QuickParseOptions(now = friday)
+        for ((text, words) in listOf("Submit by 5pm" to "by 5pm", "Meeting from 5pm to 6pm" to "from 5pm to 6pm", "Party on the 15th of November" to "on the 15th of November")) {
+            val p = QuickAdd.parse(text, options)
+            assertEquals(text, listOf(words), p.tokens.map { it.text })
+            assertEquals(text, words, text.substring(p.tokens.single().start, p.tokens.single().end))
+            val kept = QuickAdd.ignoring(text, options, p.chips.single())
+            assertEquals(text, kept.title)
+            assertNull(text, kept.dueAt)
+        }
+    }
+
+    @Test
+    fun aTimeRangeIsDueAtItsStart() {
+        val p = parse("Meeting from 5pm to 6pm")
+        assertEquals("Meeting", p.title)
+        assertEquals("2026-10-16T17:00", wall(p.dueAt))
+        assertTrue(p.dueHasTime)
+        assertEquals("2026-10-17T09:30", wall(parse("Review from 9:30 to 11am").dueAt))
+    }
 }

@@ -157,20 +157,66 @@ class SeriesEngine(
     fun updateRule(state: SeriesState, seriesId: String, rule: RepeatRule): SeriesChangeSet {
         val w = SeriesWorking(state, now)
         val s = w.series[seriesId] ?: return w.changes()
-        val next = s.copy(ruleJson = rule.toJsonString(), updatedAt = now)
-        w.putSeries(next)
-        rebuildFuture(w, next)
+        applyRule(w, s.copy(updatedAt = now), rule)
         return w.changes()
+    }
+
+    fun timesLeft(state: SeriesState, seriesId: String): Int? {
+        val s = state.seriesById(seriesId) ?: return null
+        val rule = s.readableRule ?: return null
+        val total = (rule.end as? RepeatEnd.Count)?.count ?: return null
+        val used = if (rule.isAfterCompletion) {
+            usedBeforeHead(SeriesWorking(state, now), s)
+        } else {
+            val today = WallClock.wallDay(now, s.timezone)
+            if (today <= s.anchorDay) {
+                0
+            } else {
+                Recurrence.expand(rule, anchor = s.anchorDay, to = RepeatDays.addDays(today, -1), max = CountCeiling).size
+            }
+        }
+        return maxOf(0, total - used)
+    }
+
+    private fun usedSlots(w: SeriesWorking, s: SeriesRecord): Int {
+        val rows = w.rowsOf(s.id)
+        val days = rows.mapNotNull { it.occurrenceDate }.toSet()
+        return rows.size + w.skipsOf(s.id).count { it !in days }
+    }
+
+    private fun usedBeforeHead(w: SeriesWorking, s: SeriesRecord): Int =
+        usedSlots(w, s) - if (w.rowsOf(s.id).any { it.status !in Finished }) 1 else 0
+
+    private fun applyRule(w: SeriesWorking, s: SeriesRecord, rule: RepeatRule) {
+        val end = rule.end
+        if (end is RepeatEnd.Count && rule.isAfterCompletion) {
+            val endless = s.copy(ruleJson = rule.copy(end = RepeatEnd.Never).toJsonString())
+            w.putSeries(endless)
+            rebuildCompletionHead(w, endless)
+            val total = minOf(usedBeforeHead(w, s) + end.count, MaxRepeatCount)
+            w.putSeries(s.copy(ruleJson = rule.copy(end = RepeatEnd.Count(total)).toJsonString()))
+            return
+        }
+        val start = Recurrence.countStart(rule, s.anchorDay, WallClock.wallDay(now, s.timezone))
+        val next = if (start == s.anchorDay) {
+            s.copy(ruleJson = rule.toJsonString())
+        } else {
+            s.copy(
+                ruleJson = ruleKeepingDay(rule, s.anchorDay, start).toJsonString(),
+                anchorAt = atWallTime(start, clockOf(s.anchorAt, s.timezone), s.timezone),
+            )
+        }
+        w.putSeries(next)
+        rebuildFuture(w, next, window(s).from)
     }
 
     fun updateSchedule(
         state: SeriesState,
         seriesId: String,
-        rule: RepeatRule,
+        rule: RepeatRule? = null,
         time: LocalTime? = null,
         remindMinutesBefore: Edit<Int?>? = null,
     ): SeriesChangeSet {
-        if (time == null && remindMinutesBefore == null) return updateRule(state, seriesId, rule)
         val w = SeriesWorking(state, now)
         val s = w.series[seriesId] ?: return w.changes()
         val template = when {
@@ -179,21 +225,21 @@ class SeriesEngine(
             else -> s.template.with(SeriesTemplate.RemindMinutesBefore, JsonPrimitive(remindMinutesBefore.value))
         }
         val next = s.copy(
-            ruleJson = rule.toJsonString(),
             templateJson = template.toJsonString(),
             anchorAt = if (time == null) s.anchorAt else atWallTime(s.anchorDay, time, s.timezone),
             updatedAt = now,
         )
         w.putSeries(next)
-        retime(w, next, time, remindMinutesBefore)
-        rebuildFuture(w, next)
+        retime(w, next, rule ?: next.rule, time, remindMinutesBefore)
+        if (rule == null) rebuildFuture(w, next) else applyRule(w, next, rule)
         return w.changes()
     }
 
-    private fun retime(w: SeriesWorking, s: SeriesRecord, time: LocalTime?, remindMinutesBefore: Edit<Int?>?) {
+    private fun retime(w: SeriesWorking, s: SeriesRecord, rule: RepeatRule, time: LocalTime?, remindMinutesBefore: Edit<Int?>?) {
+        if (time == null && remindMinutesBefore == null) return
         val fromDay = window(s).from
         val open = w.rowsOf(s.id).filter { it.status !in Finished }
-        val coming = if (s.isCompletionSeries) open else open.filter { it.occurrenceDate != null && it.occurrenceDate >= fromDay }
+        val coming = if (rule.isAfterCompletion) open else open.filter { it.occurrenceDate != null && it.occurrenceDate >= fromDay }
         for (row in coming) {
             val oldBase = row.dueAt ?: row.remindAt ?: continue
             val newBase = if (time == null) oldBase else atWallTime(WallClock.wallDay(oldBase, s.timezone), time, s.timezone)
@@ -402,7 +448,7 @@ class SeriesEngine(
             taskDueAt = task.dueAt,
             taskRemindAt = task.remindAt,
             templateRemindMinutesBefore = s.template.remindMinutesBefore,
-            emitted = rows.size,
+            emitted = usedSlots(w, s),
         ) ?: return null
         return insertOccurrence(
             w,
@@ -438,7 +484,7 @@ class SeriesEngine(
         if (latestSkip.isNotEmpty() && latestSkip > latestLive) return
         val rule = s.rule
         val end = rule.end
-        if (end is RepeatEnd.Count && rows.size >= end.count) return
+        if (end is RepeatEnd.Count && usedSlots(w, s) >= end.count) return
         val headDay = rule.season?.onOrAfter(RepeatDays.parseKey(fromDay))?.let(RepeatDays::key) ?: fromDay
         if (end is RepeatEnd.Until && headDay > end.until) return
         val clock = clockOf(s.anchorAt, s.timezone)
@@ -498,9 +544,8 @@ class SeriesEngine(
         return task.id
     }
 
-    private fun rebuildFuture(w: SeriesWorking, s: SeriesRecord) {
+    private fun rebuildFuture(w: SeriesWorking, s: SeriesRecord, fromDay: String = window(s).from) {
         if (s.isCompletionSeries) return rebuildCompletionHead(w, s)
-        val fromDay = window(s).from
         val planned = plannedDays(s).toSet()
         val future = w.rowsOf(s.id).filter { it.status !in Done && it.occurrenceDate != null && it.occurrenceDate >= fromDay }
         retire(w, future.filter { it.occurrenceDate !in planned })

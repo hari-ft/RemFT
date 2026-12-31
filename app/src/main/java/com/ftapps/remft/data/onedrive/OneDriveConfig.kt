@@ -1,5 +1,6 @@
 package com.ftapps.remft.data.onedrive
 
+import com.ftapps.remft.domain.backup.FileOps
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.Base64
@@ -43,8 +44,16 @@ object OneDriveErrors {
     const val UNKNOWN = "UNKNOWN"
     const val LOCAL_GONE = "LOCAL_GONE"
     const val MISMATCH = "MISMATCH"
+    const val PHONE_FULL = "PHONE_FULL"
+    const val PHONE_WRITE = "PHONE_WRITE"
 
     val reconnectCodes: Set<String> = setOf(RECONNECT, SIGNED_OUT)
+
+    fun codeOf(error: Throwable, otherwise: String): String = when {
+        error is OneDriveException -> error.code
+        FileOps.outOfSpace(error) -> PHONE_FULL
+        else -> otherwise
+    }
 }
 
 class OneDriveException(val code: String) : Exception(code)

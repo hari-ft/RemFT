@@ -53,6 +53,7 @@ import com.ftapps.remft.R
 import com.ftapps.remft.data.alarm.SnoozeLabels
 import com.ftapps.remft.domain.repeat.ClampHint
 import com.ftapps.remft.domain.repeat.EndType
+import com.ftapps.remft.domain.repeat.MaxRepeatCount
 import com.ftapps.remft.domain.repeat.MonthMode
 import com.ftapps.remft.domain.repeat.RepeatBasis
 import com.ftapps.remft.domain.repeat.RepeatEditor
@@ -67,6 +68,7 @@ import com.ftapps.remft.ui.components.ChipRow
 import com.ftapps.remft.ui.components.MarkedCard
 import com.ftapps.remft.ui.components.stringFilled
 import com.ftapps.remft.ui.tasks.ChoiceField
+import com.ftapps.remft.ui.tasks.SideBySideOrStacked
 import com.ftapps.remft.ui.tasks.TaskDatePickerDialog
 import com.ftapps.remft.ui.tasks.TaskTimePickerDialog
 import com.ftapps.remft.ui.theme.MarkedShapes
@@ -115,6 +117,7 @@ internal fun RepeatRows(
     sentence: RepeatSentence,
     format: DateFormatId,
     today: LocalDate,
+    countsFromToday: Boolean,
     onTime: (LocalTime) -> Unit,
 ) {
     var open by rememberSaveable { mutableStateOf<RepeatRow?>(null) }
@@ -143,7 +146,7 @@ internal fun RepeatRows(
                         RepeatRow.On -> OnFields(editor, sentence) { editor = it }
                         RepeatRow.Dates -> SeasonFields(editor, sentence) { editor = it }
                         RepeatRow.Time -> TimeFields(timing, form.time, form.remindBefore, format, onTime) { form.remindBefore = it }
-                        RepeatRow.Ends -> EndFields(editor, format, today) { editor = it }
+                        RepeatRow.Ends -> EndFields(editor, format, today, countsFromToday) { editor = it }
                         RepeatRow.Next -> NextFields(editor) { editor = it }
                     }
                 }
@@ -250,14 +253,13 @@ private fun OnFields(editor: RepeatEditor, sentence: RepeatSentence, onChange: (
 private fun NthWeekdayFields(editor: RepeatEditor, sentence: RepeatSentence, onChange: (RepeatEditor) -> Unit) {
     val last = stringResource(R.string.repeat_ordinal_last)
     val ordinals = (1..5).associateWith { n -> RepeatString.ordinal(n)?.let { stringResource(RepeatTexts.res(it)) }.orEmpty() }
-    Row(horizontalArrangement = Arrangement.spacedBy(Space.x3)) {
+    SideBySideOrStacked(gap = Space.x3, modifier = Modifier.fillMaxWidth()) {
         ChoiceField(
             label = stringResource(R.string.repeat_ordinalLabel),
             selected = editor.ordinal,
             options = (1..5).toList() + LAST_DAY,
             onSelect = { onChange(editor.copy(ordinal = it)) },
             tag = "repeat-ordinal",
-            modifier = Modifier.weight(1f),
         ) { Text(if (it == LAST_DAY) last else ordinals[it].orEmpty()) }
         ChoiceField(
             label = stringResource(R.string.repeat_weekdayLabel),
@@ -265,21 +267,19 @@ private fun NthWeekdayFields(editor: RepeatEditor, sentence: RepeatSentence, onC
             options = RepeatWeekdays,
             onSelect = { onChange(editor.copy(ordinalWeekday = it)) },
             tag = "repeat-ordinal-weekday",
-            modifier = Modifier.weight(1f),
         ) { Text(sentence.weekdayName(it)) }
     }
 }
 
 @Composable
 private fun AfterDayFields(editor: RepeatEditor, sentence: RepeatSentence, onChange: (RepeatEditor) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(Space.x3)) {
+    SideBySideOrStacked(gap = Space.x3, modifier = Modifier.fillMaxWidth()) {
         ChoiceField(
             label = stringResource(R.string.repeat_weekdayLabel),
             selected = editor.afterWeekday,
             options = RepeatWeekdays,
             onSelect = { onChange(editor.copy(afterWeekday = it)) },
             tag = "repeat-after-weekday",
-            modifier = Modifier.weight(1f),
         ) { Text(sentence.weekdayName(it)) }
         ChoiceField(
             label = stringResource(R.string.repeat_monthDayLabel),
@@ -287,7 +287,6 @@ private fun AfterDayFields(editor: RepeatEditor, sentence: RepeatSentence, onCha
             options = (1..24).toList(),
             onSelect = { onChange(editor.copy(afterDay = it)) },
             tag = "repeat-after-day",
-            modifier = Modifier.weight(1f),
         ) { Text(it.toString()) }
     }
     Hint(stringResource(R.string.repeat_afterDayHint))
@@ -439,7 +438,13 @@ private fun endText(editor: RepeatEditor, format: DateFormatId): String {
 }
 
 @Composable
-private fun EndFields(editor: RepeatEditor, format: DateFormatId, today: LocalDate, onChange: (RepeatEditor) -> Unit) {
+private fun EndFields(
+    editor: RepeatEditor,
+    format: DateFormatId,
+    today: LocalDate,
+    countsFromToday: Boolean,
+    onChange: (RepeatEditor) -> Unit,
+) {
     var picking by rememberSaveable { mutableStateOf(false) }
     Segments(
         EndOptions,
@@ -470,9 +475,15 @@ private fun EndFields(editor: RepeatEditor, format: DateFormatId, today: LocalDa
                 after = pluralStringResource(R.plurals.repeat_end_times, editor.count),
                 label = stringResource(R.string.repeat_endCountLabel),
                 tag = "repeat-count",
-                range = 1..1000,
+                range = 1..MaxRepeatCount,
                 onValue = { onChange(editor.copy(count = it)) },
             )
+            if (!editor.isAfter) {
+                Hint(
+                    stringResource(if (countsFromToday) R.string.repeat_count_hintToday else R.string.repeat_count_hint),
+                    Modifier.testTag("repeat-count-hint"),
+                )
+            }
         }
     }
     if (picking) {

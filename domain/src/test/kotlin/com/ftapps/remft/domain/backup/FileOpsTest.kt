@@ -106,6 +106,16 @@ class FileOpsTest {
     }
 
     @Test
+    fun aFullPhoneIsToldFromOtherFailures() {
+        val full = IOException("write failed: ENOSPC (No space left on device)")
+        assertTrue(FileOps.outOfSpace(full))
+        assertTrue(FileOps.outOfSpace(IllegalStateException("could not build", full)))
+        assertTrue(FileOps.outOfSpace(RuntimeException("database or disk is full (code 13 SQLITE_FULL)")))
+        assertFalse(FileOps.outOfSpace(IOException("unexpected end of stream")))
+        assertFalse(FileOps.outOfSpace(IOException()))
+    }
+
+    @Test
     fun deletingReportsOnlyWhatIsStillThere() {
         val plain = file("plain", "text")
         FileOps.deleteFile(plain)

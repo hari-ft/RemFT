@@ -13,6 +13,7 @@ import kotlinx.serialization.json.put
 val RepeatWeekdays: List<String> = listOf("MO", "TU", "WE", "TH", "FR", "SA", "SU")
 
 const val MaxOccurrences: Int = 400
+const val MaxRepeatCount: Int = 1000
 
 private const val SeasonBasis = "season"
 
@@ -222,7 +223,7 @@ fun validateRepeatRule(rule: RepeatRule): String? {
     if (end is RepeatEnd.Until && RepeatDays.parse(end.until) == null) {
         return "end.until must be a YYYY-MM-DD date"
     }
-    if (end is RepeatEnd.Count && (end.count < 1 || end.count > 1000)) {
+    if (end is RepeatEnd.Count && (end.count < 1 || end.count > MaxRepeatCount)) {
         return "end.count must be an integer between 1 and 1000"
     }
     return null

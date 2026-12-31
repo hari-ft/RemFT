@@ -64,7 +64,7 @@ fun FontLicencesSheet(onDismiss: () -> Unit) {
 
 @Composable
 fun FontLicencesList(onOpen: (FontLicence) -> Unit) {
-    Column(Modifier.navigationBarsPadding().padding(horizontal = Space.x4)) {
+    Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = Space.x4)) {
         Text(
             stringResource(R.string.setx_licences),
             style = MaterialTheme.typography.titleLarge,

@@ -50,9 +50,11 @@ class UrgentLookAheadTest {
     }
 
     @Test
-    fun hoursAndMinutesRoundUpToTheNextMinute() {
+    fun hoursAndMinutesMatchTheClock() {
         assertEquals(2L to 10L, UrgentLookAhead.hoursAndMinutes(now, now.plusSeconds(2 * 3600 + 600)))
         assertEquals(0L to 1L, UrgentLookAhead.hoursAndMinutes(now, now.plusSeconds(5)))
-        assertEquals(1L to 0L, UrgentLookAhead.hoursAndMinutes(now, now.plusSeconds(3599)))
+        assertEquals(1L to 0L, UrgentLookAhead.hoursAndMinutes(now.plusSeconds(1), now.plusSeconds(3600)))
+        assertEquals(0L to 14L, UrgentLookAhead.hoursAndMinutes(now.plusSeconds(75), now.plusSeconds(15 * 60 + 20)))
+        assertEquals(0L to 15L, UrgentLookAhead.hoursAndMinutes(now.plusSeconds(59), now.plusSeconds(15 * 60 + 20)))
     }
 }

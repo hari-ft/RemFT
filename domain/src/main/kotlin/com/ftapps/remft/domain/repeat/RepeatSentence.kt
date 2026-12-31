@@ -37,14 +37,14 @@ object RepeatPatterns {
 class RepeatSentence(private val strings: RepeatStrings) {
     private val locale = Locale.ENGLISH
 
-    fun sentence(rule: RepeatRule, dateFormat: DateFormatId, anchor: String? = null): String {
+    fun sentence(rule: RepeatRule, dateFormat: DateFormatId, anchor: String? = null, timesLeft: Int? = null): String {
         val rhythm = if (rule.isAfterCompletion) {
             afterCompletion(rule)
         } else {
             calendar(rule, anchor?.let { runCatching { LocalDate.parse(it) }.getOrNull() })
         }
         val head = inSeason(rule, rhythm)
-        val end = end(rule, dateFormat)
+        val end = end(rule, dateFormat, timesLeft)
         return if (end.isEmpty()) head else "$head · $end"
     }
 
@@ -207,12 +207,16 @@ class RepeatSentence(private val strings: RepeatStrings) {
         return RepeatWeekdays.filter { it in days }.joinToString(", ") { weekdayName(it) }
     }
 
-    private fun end(rule: RepeatRule, dateFormat: DateFormatId): String = when (val end = rule.end) {
+    private fun end(rule: RepeatRule, dateFormat: DateFormatId, timesLeft: Int?): String = when (val end = rule.end) {
         is RepeatEnd.Until -> {
             val parsed = runCatching { LocalDate.parse(end.until) }.getOrNull()
             if (parsed == null) "" else t(RepeatString.EndUntilSentence, "date" to DateFormats.date(parsed.atStartOfDay(), dateFormat))
         }
-        is RepeatEnd.Count -> t(RepeatString.EndCountSentence, "count" to "${end.count}")
+        is RepeatEnd.Count -> when (timesLeft) {
+            null, 0, end.count -> t(if (end.count == 1) RepeatString.EndOnceSentence else RepeatString.EndCountSentence, "count" to "${end.count}")
+            1 -> t(RepeatString.EndOneLeftSentence)
+            else -> t(RepeatString.EndLeftSentence, "count" to "$timesLeft")
+        }
         RepeatEnd.Never -> t(RepeatString.EndNeverSentence)
     }
 }

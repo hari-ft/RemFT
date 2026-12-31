@@ -278,6 +278,32 @@ class LargeFontLayoutTest {
         assertEquals(listOf(heights.first(), heights.first(), heights.first()), heights)
     }
 
+    @Test
+    @Config(qualifiers = "w360dp-h2400dp")
+    fun atALargerFontTheNthWeekdayChoicesKeepTheirWordsWhole() = assertNthWeekdayChoicesWhole(1.6f)
+
+    @Test
+    @Config(qualifiers = "w360dp-h2400dp")
+    fun atDoubleFontTheNthWeekdayChoicesKeepTheirWordsWhole() = assertNthWeekdayChoicesWhole(2f)
+
+    private fun assertNthWeekdayChoicesWhole(fontScale: Float) {
+        monthlyEditor(fontScale)
+        compose.onNodeWithTag("repeat-mode-NthWeekday").performScrollTo().performClick()
+        compose.waitForIdle()
+        val which = compose.onNodeWithTag("repeat-ordinal").getBoundsInRoot()
+        val weekday = compose.onNodeWithTag("repeat-ordinal-weekday").getBoundsInRoot()
+        assertTrue(weekday.top >= which.bottom)
+        assertEquals(emptyList<String>(), splitWords())
+    }
+
+    @Test
+    fun atALargeFontNoneOfTheTaskPageSwitchesKeepsItsIcon() {
+        detail(1.6f)
+        listOf("urgent-switch-icon", "mute-alarms-icon", "repeat-switch-icon").forEach { tag ->
+            assertEquals(tag, 0, compose.onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().size)
+        }
+    }
+
     private fun homeDate(fontScale: Float): SemanticsNode {
         show(fontScale) { HomeTasksScreen(bottomPadding = 0.dp, onOpenSettings = {}, onOpenTask = {}) }
         waitFor {

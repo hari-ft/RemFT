@@ -73,6 +73,21 @@ class NoteEditorViewModelTest {
         env.holder.reopenAfterRestore()
     }
 
+    private fun restoreThatFails(during: () -> Unit) {
+        env.holder.detachForRestore()?.close()
+        during()
+        env.holder.keepAfterFailedRestore()
+        env.holder.reopenAfterRestore()
+        env.holder.db.openHelper.writableDatabase
+    }
+
+    private fun typeAtTheLastMoment(viewModel: NoteEditorViewModel) {
+        viewModel.onSourceChange(TextFieldValue("typed at the last moment"))
+        viewModel.flush()
+        shadowOf(Looper.getMainLooper()).idle()
+        Thread.sleep(200)
+    }
+
     private fun restoreNote(id: String, markdown: String) = restoreDatabase { db ->
         db.execSQL(
             "UPDATE notes SET content_markdown = ?, updated_at = '2026-01-01T00:00:00.000Z' WHERE id = ?",
@@ -271,5 +286,37 @@ class NoteEditorViewModelTest {
         restoreNote(id, "restored")
         runBlocking { viewModel.save() }
         assertEquals("restored", markdownOf(id))
+    }
+
+    @Test
+    fun typingDuringARestoreThatFailsIsStoredInTheOldNote() {
+        val id = runBlocking { env.repository.create("Plan", "old") }
+        val viewModel = opened(id)
+        restoreThatFails { typeAtTheLastMoment(viewModel) }
+        idleUntil { markdownOf(id) == "typed at the last moment" }
+        assertEquals("typed at the last moment", viewModel.source.text)
+        assertFalse(viewModel.closed)
+    }
+
+    @Test
+    fun leavingTheEditorDuringARestoreThatFailsStillStoresTheTyping() {
+        val id = runBlocking { env.repository.create("Plan", "old") }
+        val store = ViewModelStore()
+        val viewModel = openedIn(store, id)
+        restoreThatFails {
+            viewModel.onSourceChange(TextFieldValue("typed at the last moment"))
+            store.clear()
+        }
+        idleUntil { markdownOf(id) == "typed at the last moment" }
+    }
+
+    @Test
+    fun aNewNoteTypedDuringARestoreThatFailsIsCreatedOnce() {
+        val viewModel = open(null)
+        restoreThatFails { typeAtTheLastMoment(viewModel) }
+        idleUntil { notes().isNotEmpty() }
+        Thread.sleep(300)
+        assertEquals(listOf("typed at the last moment"), notes().map { it.contentMarkdown })
+        assertFalse(viewModel.closed)
     }
 }

@@ -1,5 +1,6 @@
 package com.ftapps.remft.ui.onedrive
 
+import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -7,6 +8,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -16,6 +20,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performScrollToNode
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.ftapps.remft.data.backup.RestoreStage
 import com.ftapps.remft.data.mirror.MirrorCounts
@@ -35,6 +40,7 @@ import com.ftapps.remft.ui.backup.RestoreFlow
 import com.ftapps.remft.ui.backup.RestoreUiState
 import com.ftapps.remft.ui.theme.RemftTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -204,6 +210,33 @@ class AutoBackupScreenTest {
         compose.onNodeWithText("Back up anyway?").assertIsDisplayed()
         compose.onNodeWithTag("auto-backup-paused-confirm").performClick()
         assertEquals(1, anyway)
+    }
+
+    @Test
+    fun aBackupMissingOneFileSaysSoInTheSingular() {
+        val resources = ApplicationProvider.getApplicationContext<Context>().resources
+        val one = AutoBackupText.summary(resources, snapshot().copy(unavailable = 1), DateFormatId.Iso)
+        val two = AutoBackupText.summary(resources, snapshot().copy(unavailable = 2), DateFormatId.Iso)
+        assertTrue(one, one.endsWith("1 file couldn’t be included: it’s neither on this phone nor in OneDrive"))
+        assertTrue(two, two.endsWith("2 files couldn’t be included: they’re neither on this phone nor in OneDrive"))
+    }
+
+    @Test
+    fun theHomeCardsStartTheirTextOnTheSameLine() {
+        compose.setContent {
+            RemftTheme {
+                Column {
+                    BackupPausedCardContent(onOpen = {})
+                    BackupTroubleCardContent(AutoBackupTrouble.Reconnect, onFix = {})
+                    MirrorDownloadsCardContent(MirrorDownloadState(MirrorDownloadPhase.NeedsOneDrive, total = 5, done = 2), onConnect = {}, onRetry = {})
+                }
+            }
+        }
+        val lefts = listOf("backup-paused-card", "backup-trouble-banner", "mirror-download-card").map { card ->
+            val texts = compose.onAllNodes(hasAnyAncestor(hasTestTag(card)) and hasText("", substring = true), useUnmergedTree = true)
+            texts.onFirst().getUnclippedBoundsInRoot().left
+        }
+        assertEquals(1, lefts.distinct().size)
     }
 
     @Test

@@ -12,7 +12,17 @@ object FileOps {
     private const val BUFFER = 64 * 1024
     private const val PART_SUFFIX = ".part"
     private const val PARKED_SUFFIX = ".replaced"
+    private const val CAUSE_DEPTH = 8
+    private val noSpaceTexts = listOf("ENOSPC", "EDQUOT", "No space left", "not enough space", "SQLITE_FULL", "disk is full")
     private val renameReplaces = File.separatorChar == '/'
+
+    fun outOfSpace(error: Throwable): Boolean =
+        generateSequence(error) { it.cause }.take(CAUSE_DEPTH).any { e ->
+            val text = e.message.orEmpty()
+            noSpaceTexts.any { text.contains(it, ignoreCase = true) }
+        }
+
+    fun partOf(file: File): File = File(file.path + PART_SUFFIX)
 
     fun sha256Hex(file: File): String = file.inputStream().use { sha256Hex(it) }
 
@@ -95,7 +105,7 @@ object FileOps {
     }
 
     private fun copyWhole(from: File, to: File) {
-        val part = File(to.path + PART_SUFFIX)
+        val part = partOf(to)
         try {
             from.inputStream().use { input ->
                 FileOutputStream(part).use { out ->

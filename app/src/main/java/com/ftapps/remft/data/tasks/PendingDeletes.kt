@@ -1,6 +1,7 @@
 package com.ftapps.remft.data.tasks
 
 import com.ftapps.remft.data.alarm.AppLogs
+import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -13,19 +14,21 @@ class PendingDeletes(
     private val scope: CoroutineScope,
     val window: Long = UNDO_WINDOW_MS,
     private val settle: Long = SETTLE_MS,
+    private val generation: () -> Int = { 0 },
 ) {
-    private class Entry(val commit: suspend () -> Unit, val timer: Job)
+    private class Entry(val from: Int, val onDropped: () -> Unit, val commit: suspend () -> Unit, val timer: Job)
 
     private val entries = mutableMapOf<String, Entry>()
+    private val running = mutableMapOf<Any, CompletableJob>()
     private val hiddenBy = mutableMapOf<Any, Set<String>>()
     private val hidden = MutableStateFlow<Set<String>>(emptySet())
 
     val ids: StateFlow<Set<String>> = hidden.asStateFlow()
 
     @Synchronized
-    fun schedule(id: String, hide: Set<String> = emptySet(), commit: suspend () -> Unit) {
+    fun schedule(id: String, hide: Set<String> = emptySet(), onDropped: () -> Unit = {}, commit: suspend () -> Unit) {
         entries.remove(id)?.timer?.cancel()
-        entries[id] = Entry(commit, startTimer(id))
+        entries[id] = Entry(generation(), onDropped, commit, startTimer(id))
         hiddenBy[id] = hide + id
         publish()
     }
@@ -34,7 +37,7 @@ class PendingDeletes(
     fun restartWindow(id: String): Boolean {
         val entry = entries[id] ?: return false
         entry.timer.cancel()
-        entries[id] = Entry(entry.commit, startTimer(id))
+        entries[id] = Entry(entry.from, entry.onDropped, entry.commit, startTimer(id))
         return true
     }
 
@@ -56,18 +59,24 @@ class PendingDeletes(
 
     fun commitNow(id: String) {
         val token = Any()
-        val commit = synchronized(this) {
+        val done = Job()
+        val leaving = synchronized(this) {
             val entry = entries.remove(id) ?: return
             entry.timer.cancel()
             hiddenBy.remove(id)?.let { hiddenBy[token] = it }
+            running[token] = done
             publish()
-            entry.commit
+            entry
         }
         scope.launch {
             try {
-                if (runCatching { commit() }.onFailure { AppLogs.error("tasks.delete_failed", it) }.isSuccess) delay(settle)
+                val deleted = runCatching { finish(leaving) }.onFailure { AppLogs.error("tasks.delete_failed", it) }.getOrDefault(false)
+                done.complete()
+                if (deleted) delay(settle)
             } finally {
+                done.complete()
                 synchronized(this@PendingDeletes) {
+                    running.remove(token)
                     hiddenBy.remove(token)
                     publish()
                 }
@@ -75,9 +84,24 @@ class PendingDeletes(
         }
     }
 
+    private suspend fun finish(entry: Entry): Boolean {
+        if (entry.from != generation()) {
+            AppLogs.info("tasks.delete_dropped_by_restore")
+            entry.onDropped()
+            return false
+        }
+        entry.commit()
+        return true
+    }
+
     fun commitAll() {
         val pending = synchronized(this) { entries.keys.toList() }
         pending.forEach(::commitNow)
+    }
+
+    suspend fun settleAll() {
+        commitAll()
+        synchronized(this) { running.values.toList() }.forEach { it.join() }
     }
 
     fun isPending(id: String): Boolean = id in hidden.value

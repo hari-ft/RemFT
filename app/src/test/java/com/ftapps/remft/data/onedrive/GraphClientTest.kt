@@ -24,6 +24,8 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 
@@ -47,14 +49,39 @@ class GraphClientTest {
         rig.close()
     }
 
-    private fun client(chunkSize: Int = GraphClient.DEFAULT_CHUNK) = GraphClient(
+    private fun client(
+        chunkSize: Int = GraphClient.DEFAULT_CHUNK,
+        openTarget: (File, Boolean) -> FileOutputStream = { file, append -> FileOutputStream(file, append) },
+    ) = GraphClient(
         auth = auth,
         http = rig.http,
         baseUrl = server.url("/v1.0").toString(),
         chunkSize = chunkSize,
         sleeper = { rig.sleeps.add(it) },
         log = BackupLog.None,
+        openTarget = openTarget,
     )
+
+    private class FullPhone(file: File, append: Boolean) : FileOutputStream(file, append) {
+        override fun write(b: ByteArray) = write(b, 0, b.size)
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            super.write(b, off, minOf(len, 2))
+            throw IOException("write failed: ENOSPC (No space left on device)")
+        }
+    }
+
+    private suspend fun downloadCode(client: GraphClient, to: File, size: Long? = 5): String? = try {
+        client.download("ITEM", null, size, to)
+        null
+    } catch (e: OneDriveException) {
+        e.code
+    }
+
+    private fun answerWith(body: String, redirected: Boolean) {
+        if (redirected) server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", server.url("/blob/1").toString()))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(body))
+    }
 
     private fun json(code: Int, body: String) = MockResponse().setResponseCode(code).setHeader("Content-Type", "application/json").setBody(body)
 
@@ -176,6 +203,41 @@ class GraphClientTest {
         assertEquals("/blob/1", blob.path)
         assertNull(blob.getHeader("Authorization"))
         assertEquals("bytes=6-", blob.getHeader("Range"))
+    }
+
+    @Test
+    fun aFullPhoneIsNotReportedAsOfflineAndLeavesNoHalfFile() = runBlocking {
+        for (redirected in listOf(true, false)) {
+            val to = File(rig.root, "part/full-$redirected.part")
+            val before = server.requestCount
+            answerWith("hello", redirected)
+            assertEquals(OneDriveErrors.PHONE_FULL, downloadCode(client(openTarget = ::FullPhone), to))
+            assertFalse(to.exists())
+            assertEquals(if (redirected) 2 else 1, server.requestCount - before)
+        }
+        assertTrue(rig.sleeps.isEmpty())
+    }
+
+    @Test
+    fun aFileThatCannotBeSavedIsAProblemOfThisPhoneNotOfTheConnection() = runBlocking {
+        val blocked = File(rig.root, "blocked").apply { writeText("x") }
+        for (redirected in listOf(true, false)) {
+            answerWith("hello", redirected)
+            assertEquals(OneDriveErrors.PHONE_WRITE, downloadCode(client(), File(blocked, "a.part")))
+        }
+        assertEquals("x", blocked.readText())
+        assertTrue(rig.sleeps.isEmpty())
+    }
+
+    @Test
+    fun aFileLargerThanTheFreeSpaceIsNotAskedFor() = runBlocking {
+        val to = File(rig.root, "part/huge.part").apply {
+            parentFile!!.mkdirs()
+            writeText("half")
+        }
+        assertEquals(OneDriveErrors.PHONE_FULL, downloadCode(client(), to, size = Long.MAX_VALUE / 2))
+        assertFalse(to.exists())
+        assertEquals(0, server.requestCount)
     }
 
     @Test
@@ -391,6 +453,9 @@ class GraphClientTest {
             runCatching { refused.putFile(file(ByteArray(3)), "Files/Other/Secret plan (F1).txt") }
             val dead = GraphClient(auth, rig.http, baseUrl = "http://127.0.0.1:1/v1.0", sleeper = {})
             runCatching { dead.list() }
+            val blocked = File(rig.root, "blocked").apply { writeText("x") }
+            answerWith("hello", redirected = false)
+            assertEquals(OneDriveErrors.PHONE_WRITE, downloadCode(refused, File(blocked, "a.part")))
 
             val entries = log.read()
             val full = entries.single { it.event == "autobackup.onedrive_refused" }
@@ -401,6 +466,9 @@ class GraphClientTest {
             val offline = entries.single { it.event == "autobackup.onedrive_offline" }
             assertEquals(AppLogLevel.WARN, offline.level)
             assertEquals(AppLogCategory.ONEDRIVE, offline.category)
+            val unsaved = entries.single { it.event == "autobackup.onedrive_save_failed" }
+            assertEquals(AppLogCategory.ONEDRIVE, unsaved.category)
+            assertEquals(OneDriveErrors.PHONE_WRITE, unsaved.fields["code"])
             assertFalse(log.exportText().contains("Secret"))
             assertFalse(log.exportText().contains("Bearer"))
         } finally {

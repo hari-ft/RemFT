@@ -1,16 +1,12 @@
 package com.ftapps.remft.data.onedrive
 
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.ftapps.remft.data.mirror.BackupMirror
 import com.ftapps.remft.data.mirror.MirrorCatchUp
 import com.ftapps.remft.data.prefs.SettingsStore
 import com.ftapps.remft.domain.backup.BackupLog
 import com.ftapps.remft.domain.backup.MirrorRef
+import com.ftapps.remft.testing.MemoryPreferences
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -84,8 +80,7 @@ class MemorySlot : TokenSlot {
 
 class OneDriveRig {
     val root: File = Files.createTempDirectory("od").toFile()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val store = SettingsStore(PreferenceDataStoreFactory.create(scope = scope) { File(root, "settings.preferences_pb") })
+    val store = SettingsStore(MemoryPreferences())
     val slot = MemorySlot()
     val cipher = FakeCipher()
     val tokens = OneDriveTokenStore(slot, cipher)
@@ -106,7 +101,6 @@ class OneDriveRig {
     fun storedToken(): String? = tokens.read()
 
     fun close() {
-        scope.cancel()
         root.deleteRecursively()
     }
 }

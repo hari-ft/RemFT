@@ -72,6 +72,30 @@ class TasksRepositoryTest {
     }
 
     @Test
+    fun reopeningPutsBackTheStatusTheTaskHadBefore() = runBlocking {
+        val t = open()
+        listOf("in_progress", "waiting", "open").forEach { status ->
+            val id = t.repository.create(TaskDraft(title = "Paint the fence", status = status))
+            t.repository.setCompleted(id, true)
+            assertEquals("completed", t.query("SELECT status FROM tasks WHERE id = '$id'").single()["status"])
+            t.repository.setCompleted(id, false)
+            val row = t.query("SELECT status, completed_at FROM tasks WHERE id = '$id'").single()
+            assertEquals(status, row["status"])
+            assertNull(row["completed_at"])
+        }
+    }
+
+    @Test
+    fun reopeningATaskCompletedAtAnotherTimeMakesItOpen() = runBlocking {
+        val t = open()
+        val id = t.repository.create(TaskDraft(title = "Paint the fence", status = "waiting"))
+        t.repository.setCompleted(id, true)
+        t.holder.db.openHelper.writableDatabase.execSQL("UPDATE tasks SET completed_at = '2026-11-18T04:30:00.000Z' WHERE id = '$id'")
+        t.repository.setCompleted(id, false)
+        assertEquals("open", t.query("SELECT status FROM tasks").single()["status"])
+    }
+
+    @Test
     fun derivedReminderFollowsAMovedDueAndAHandSetOneStays() = runBlocking {
         val t = open()
         val derived = t.repository.create(
@@ -306,6 +330,16 @@ class TasksRepositoryTest {
         assertTrue(items[1].isDone)
         t.repository.deleteChecklistItem(items[0].id)
         assertEquals(listOf("Tickets"), t.repository.detail(id)!!.checklist.map { it.title })
+    }
+
+    @Test
+    fun aNewChecklistItemGoesLastAfterEarlierOnesWereDeleted() = runBlocking {
+        val t = open()
+        val id = t.repository.create(TaskDraft(title = "Trip"))
+        listOf("Tickets", "Bags", "Passport", "Charger").forEach { t.repository.addChecklistItem(id, it) }
+        t.repository.detail(id)!!.checklist.take(2).forEach { t.repository.deleteChecklistItem(it.id) }
+        t.repository.addChecklistItem(id, "Snacks")
+        assertEquals(listOf("Passport", "Charger", "Snacks"), t.repository.detail(id)!!.checklist.map { it.title })
     }
 
     @Test

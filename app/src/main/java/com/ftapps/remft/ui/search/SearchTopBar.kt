@@ -21,8 +21,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
@@ -69,13 +77,21 @@ fun SearchTopBar(
 private fun BarSearchField(query: String, onQueryChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val style = MaterialTheme.typography.bodyLarge
+    val focus = remember { FocusRequester() }
+    var focusAsked by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!focusAsked) {
+            focusAsked = true
+            runCatching { focus.requestFocus() }
+        }
+    }
     BasicTextField(
         value = query,
         onValueChange = onQueryChange,
         singleLine = true,
         textStyle = style.copy(color = scheme.onSurface),
         cursorBrush = SolidColor(scheme.primary),
-        modifier = modifier.fillMaxWidth().padding(end = Space.x2),
+        modifier = modifier.fillMaxWidth().padding(end = Space.x2).focusRequester(focus),
         decorationBox = { field ->
             Row(
                 Modifier

@@ -9,7 +9,6 @@ import com.ftapps.remft.domain.backup.BackupFormat
 import com.ftapps.remft.domain.backup.BackupManifest
 import com.ftapps.remft.domain.backup.BuiltBackup
 import com.ftapps.remft.domain.backup.MirrorRef
-import com.ftapps.remft.domain.text.fill
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -48,12 +47,24 @@ class BackupDoneMessageTest {
     @Test
     fun filesStillInOneDriveAreCounted() {
         val zip = built(listOf(inZip("a.pdf"), inOneDrive("b.pdf"), inOneDrive("c.pdf")))
-        assertEquals(context.getString(R.string.backup_doneNotAllHere).fill("n" to 2), doneMessage(context, zip))
+        assertEquals(context.resources.getQuantityString(R.plurals.backup_doneNotAllHere, 2, 2), doneMessage(context, zip))
     }
 
     @Test
     fun filesThatAreNowhereWinOverOneDriveCopies() {
         val zip = built(listOf(inOneDrive("b.pdf")), unavailable = listOf("gone.pdf"))
-        assertEquals(context.getString(R.string.backup_doneSomeMissing).fill("n" to 1), doneMessage(context, zip))
+        assertEquals(context.resources.getQuantityString(R.plurals.backup_doneSomeMissing, 1, 1), doneMessage(context, zip))
+    }
+
+    @Test
+    fun oneFileIsNotSaidAsFiles() {
+        assertEquals(
+            "Backup ready — 1 file is still downloading from OneDrive, so this backup refers to its OneDrive copy instead of holding it.",
+            doneMessage(context, built(listOf(inZip("a.pdf"), inOneDrive("b.pdf")))),
+        )
+        assertEquals(
+            "Backup ready — but 1 file is not in it: it is neither on this phone nor in OneDrive.",
+            doneMessage(context, built(listOf(inZip("a.pdf")), unavailable = listOf("gone.pdf"))),
+        )
     }
 }

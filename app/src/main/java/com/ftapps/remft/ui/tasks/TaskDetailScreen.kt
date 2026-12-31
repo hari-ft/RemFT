@@ -1,5 +1,6 @@
 package com.ftapps.remft.ui.tasks
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -145,11 +146,12 @@ fun TaskDetailScreen(taskId: String, onBack: () -> Unit, bottomPadding: Dp = 0.d
     val deleter = rememberOccurrenceDeleter(afterDone = onBack)
     SeriesScopeHost(asker)
     OccurrenceDeleteHost(deleter)
+    val activity = LocalActivity.current
     DisposableEffect(vm, asker) {
         vm.scopeAsker = asker::ask
         onDispose {
             vm.scopeAsker = null
-            vm.flushTitle()
+            if (activity?.isChangingConfigurations == true) vm.holdTitle() else vm.flushTitle()
             vm.flushDescription()
         }
     }
@@ -172,6 +174,7 @@ fun TaskDetailScreen(taskId: String, onBack: () -> Unit, bottomPadding: Dp = 0.d
                 RemftIconButton(
                     label = stringResource(R.string.task_deleteTooltip),
                     onClick = {
+                        vm.holdTitle()
                         val task = ready.detail.task
                         val message = deletedText.fill("title" to task.title)
                         deleter.request(task, message, deleteThis = { vm.delete(message) })
@@ -362,7 +365,10 @@ private fun TaskDetailBody(
                 value = task.dueAt?.toLocal(zone),
                 now = now,
                 clearDescription = stringResource(R.string.task_clearDue),
-                onChanged = { scoped(TaskPatch(dueAt = Change(it?.toInstant(zone))), true) },
+                onChanged = { due ->
+                    val patch = TaskPatch(dueAt = Change(due?.toInstant(zone)))
+                    if (due == null) vm.apply(patch) else scoped(patch, true)
+                },
                 modifier = Modifier.padding(vertical = Space.x2),
                 leadingInset = 16.dp,
             )

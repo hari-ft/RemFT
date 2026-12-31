@@ -14,9 +14,11 @@ import com.ftapps.remft.domain.alarm.SoundChoice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -62,6 +64,9 @@ class AlarmScheduler(
     private val passCount = MutableStateFlow(0L)
     private val degradedSounds = HashSet<String>()
 
+    @Volatile
+    private var lateCheckAt: Instant? = null
+
     val passes: StateFlow<Long> = passCount.asStateFlow()
 
     fun request(rebook: Boolean = false) {
@@ -75,10 +80,18 @@ class AlarmScheduler(
                 runCatching { pass(rebookRequested.getAndSet(false), "change") }
             }
         }
+        scope.launch {
+            passes.collectLatest {
+                val at = lateCheckAt ?: return@collectLatest
+                delay(Duration.between(clock.instant(), at).toMillis().coerceAtLeast(0))
+                request()
+            }
+        }
     }
 
     suspend fun pass(rebook: Boolean = false, reason: String = "change"): PassOutcome = mutex.withLock {
         try {
+            lateCheckAt = null
             runPass(rebook, reason)
         } catch (e: Exception) {
             appLog.warn("alarms.apply_failed", mapOf("reason" to LogCode(reason)), e)
@@ -169,7 +182,9 @@ class AlarmScheduler(
             }
         }
         val live = booked - dropped.map { it.id }.toSet()
-        val inFlight = live.values.filter { !it.fireAt.isAfter(now) }.map { it.id }.toSet()
+        val due = live.values.filter { !it.fireAt.isAfter(now) }
+        val inFlight = due.map { it.id }.toSet()
+        lateCheckAt = due.minOfOrNull { it.fireAt }?.plus(IN_FLIGHT_GRACE)?.plusSeconds(1)
         pending.retainFired { stillFired(it, feed, now) }
         val held = heldRings(now)
 

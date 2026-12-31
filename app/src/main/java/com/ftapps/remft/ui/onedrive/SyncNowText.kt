@@ -21,7 +21,11 @@ object SyncNowText {
             ).filter { it.second > 0 }.joinToString(", ") { (id, n) -> resources.getString(id).fill("n" to n) }
             resources.getString(R.string.syncnow_synced).fill("parts" to parts)
         }
-        is SyncNowResult.StoppedEarly -> resources.getString(R.string.syncnow_stopped).fill("n" to result.remaining)
+        is SyncNowResult.StoppedEarly -> if (result.remaining > 0) {
+            resources.getString(R.string.syncnow_stopped).fill("n" to result.remaining)
+        } else {
+            resources.getString(R.string.syncnow_stoppedRest)
+        }
         SyncNowResult.Off -> resources.getString(R.string.syncnow_off)
         SyncNowResult.SignedOut -> resources.getString(R.string.syncnow_signedOut)
         SyncNowResult.RestoreBusy -> resources.getString(R.string.syncnow_restoreBusy)

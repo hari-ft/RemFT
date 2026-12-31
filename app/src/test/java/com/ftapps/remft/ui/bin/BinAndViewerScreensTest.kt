@@ -109,6 +109,22 @@ class BinAndViewerScreensTest {
     }
 
     @Test
+    fun theLastDayInTheBinIsNotSaidAsDays() {
+        val last = rig.add("a.txt")
+        val fresh = rig.add("b.txt")
+        runBlocking {
+            rig.attachments.delete(last)
+            rig.attachments.delete(fresh)
+        }
+        rig.exec("UPDATE trash_items SET deleted_at = '2026-10-22T04:30:00.000Z' WHERE entity_id = '$last'")
+        rig.exec("UPDATE trash_items SET deleted_at = '2026-10-23T04:30:00.000Z' WHERE entity_id = '$fresh'")
+        show { RecycleBinScreen(onBack = {}) }
+        waitFor { exists("bin-item-${trashId(last)}") }
+        compose.onNodeWithText("1 day left").assertExists()
+        compose.onNodeWithText("2 days left").assertExists()
+    }
+
+    @Test
     fun binSettingsPickTheDays() {
         show { RecycleBinScreen(onBack = {}) }
         waitFor { exists("bin-days") }

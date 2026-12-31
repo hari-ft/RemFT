@@ -101,6 +101,7 @@ object OldAppValidator {
             throw e
         } catch (e: Exception) {
             log.error("oldbackup.convert_failed", e)
+            if (FileOps.outOfSpace(e)) throw e
             throw BackupException(BackupErrorCode.OLD_APP_UNSUPPORTED, e.toString())
         }
         FileOps.deleteDirIfExists(oldDir)

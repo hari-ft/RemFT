@@ -75,6 +75,8 @@ class BackupWakeTest {
         val last = rig.now.minus(Duration.ofDays(2))
         lastBackup(last, DestinationStatus(rig.now, false, OneDriveErrors.FULL))
         assertEquals(untilNextSlot, bookedWake())
+        lastBackup(last, DestinationStatus(rig.now, false, OneDriveErrors.PHONE_FULL))
+        assertEquals(untilNextSlot, bookedWake())
 
         lastBackup(last, DestinationStatus(rig.now, false, OneDriveErrors.OFFLINE))
         rig.store.set(SettingKeys.OneDriveReconnect.name, "true")

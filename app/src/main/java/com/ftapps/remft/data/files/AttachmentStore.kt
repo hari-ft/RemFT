@@ -9,7 +9,6 @@ import com.ftapps.remft.domain.Fold
 import com.ftapps.remft.domain.Ulid
 import com.ftapps.remft.domain.backup.PathText
 import com.ftapps.remft.data.onedrive.OneDriveErrors
-import com.ftapps.remft.data.onedrive.OneDriveException
 import com.ftapps.remft.domain.time.UtcText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -29,7 +28,7 @@ import java.time.Duration
 
 class AttachmentTooLarge(val sizeBytes: Long) : IOException("FILE_TOO_LARGE")
 
-enum class FetchProblem { NeedsOneDrive, Offline, Failed }
+enum class FetchProblem { NeedsOneDrive, Offline, NoSpace, Failed }
 
 class AttachmentFetchFailed(val problem: FetchProblem) : IOException(problem.name)
 
@@ -241,9 +240,10 @@ class AttachmentStore(
         private const val BUFFER = 64 * 1024
         private val safeExtension = Regex("^\\.[a-z0-9]{1,10}$")
 
-        fun fetchProblemOf(error: Throwable): FetchProblem = when ((error as? OneDriveException)?.code) {
+        fun fetchProblemOf(error: Throwable): FetchProblem = when (OneDriveErrors.codeOf(error, OneDriveErrors.UNKNOWN)) {
             OneDriveErrors.MIRROR_NEEDS_ONEDRIVE, OneDriveErrors.RECONNECT, OneDriveErrors.SIGNED_OUT -> FetchProblem.NeedsOneDrive
             OneDriveErrors.OFFLINE -> FetchProblem.Offline
+            OneDriveErrors.PHONE_FULL -> FetchProblem.NoSpace
             else -> FetchProblem.Failed
         }
 

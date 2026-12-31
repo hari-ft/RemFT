@@ -1,6 +1,8 @@
 package com.ftapps.remft.ui.alarm
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Text
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -14,6 +16,7 @@ import com.ftapps.remft.domain.alarm.AlarmInput
 import com.ftapps.remft.domain.alarm.AlarmKind
 import com.ftapps.remft.domain.alarm.SnoozePresets
 import com.ftapps.remft.domain.settings.DateFormatId
+import com.ftapps.remft.domain.time.DateFormats
 import com.ftapps.remft.ui.theme.RemftTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,6 +24,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 
@@ -129,6 +133,28 @@ class AlarmRingScreenTest {
         compose.onNodeWithTag("alarm-snooze-m:90").performClick()
         compose.waitForIdle()
         assertEquals("snooze:2026-11-20T06:01:00Z", actions.calls.single())
+    }
+
+    @Test
+    fun theCustomSnoozeCalendarFollowsTheDateFormat() {
+        show(Recorder())
+        compose.onNodeWithTag("alarm-snooze-custom").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(1, compose.onAllNodesWithTagCount("alarm-custom-date-ok"))
+        val suggested = SnoozePresets.customSuggestion(now).atZone(zone).toLocalDateTime()
+        assertEquals(1, compose.onAllNodesWithTextCount(DateFormats.date(suggested, DateFormatId.System)))
+    }
+
+    @Test
+    fun oneDayAgoIsNotSaidAsDays() {
+        compose.setContent {
+            Column {
+                Text(relativePastText(now.minus(Duration.ofHours(25)), now))
+                Text(relativePastText(now.minus(Duration.ofHours(49)), now))
+            }
+        }
+        compose.onNodeWithText("1 day ago").assertIsDisplayed()
+        compose.onNodeWithText("2 days ago").assertIsDisplayed()
     }
 
     @Test

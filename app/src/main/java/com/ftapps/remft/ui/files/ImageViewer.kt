@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.BrokenImage
@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -89,7 +90,13 @@ object ViewerZoom {
 }
 
 @Composable
-fun ImageViewer(request: ViewerRequest, env: FilesEnvironment, onClose: () -> Unit, onMessage: (String) -> Unit) {
+fun ImageViewer(
+    request: ViewerRequest,
+    env: FilesEnvironment,
+    onClose: () -> Unit,
+    onShown: (ViewerRequest) -> Unit = {},
+    onMessage: (String) -> Unit,
+) {
     val ids = remember(request) { mutableStateListOf(*request.ids.toTypedArray()) }
     if (ids.isEmpty()) {
         LaunchedEffect(Unit) { onClose() }
@@ -97,16 +104,26 @@ fun ImageViewer(request: ViewerRequest, env: FilesEnvironment, onClose: () -> Un
     }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         RemftTheme(darkTheme = true) {
-            ViewerContent(ids, request.index, env, onClose, onMessage)
+            ViewerContent(request, ids, env, onClose, onShown, onMessage)
         }
     }
 }
 
 @Composable
-private fun ViewerContent(ids: MutableList<String>, initial: Int, env: FilesEnvironment, onClose: () -> Unit, onMessage: (String) -> Unit) {
+private fun ViewerContent(
+    request: ViewerRequest,
+    ids: MutableList<String>,
+    env: FilesEnvironment,
+    onClose: () -> Unit,
+    onShown: (ViewerRequest) -> Unit,
+    onMessage: (String) -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val pager = rememberPagerState(initialPage = initial.coerceIn(0, ids.lastIndex)) { ids.size }
+    val pager = remember(request) { PagerState(currentPage = request.index.coerceIn(0, ids.lastIndex)) { ids.size } }
+    LaunchedEffect(request) {
+        snapshotFlow { ViewerRequest(ids.toList(), pager.currentPage.coerceIn(0, ids.lastIndex.coerceAtLeast(0))) }.collect { onShown(it) }
+    }
     var zoomed by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<FileRowEntity?>(null) }
     val index = pager.currentPage.coerceIn(0, (ids.size - 1).coerceAtLeast(0))

@@ -88,7 +88,18 @@ data class ViewerRequest(val ids: List<String>, val index: Int)
 @Stable
 class FileUiState {
     var dialog by mutableStateOf<FileDialog?>(null)
-    var viewer by mutableStateOf<ViewerRequest?>(null)
+    private var opened by mutableStateOf<ViewerRequest?>(null)
+    private var shown: ViewerRequest? = null
+    var viewer: ViewerRequest?
+        get() = opened
+        set(value) {
+            opened = value
+            shown = value
+        }
+
+    fun viewerShows(place: ViewerRequest) {
+        if (opened != null) shown = place
+    }
 
     fun open(row: FileRowEntity, siblings: List<FileRowEntity>, extras: List<ExtraAction> = emptyList()) {
         if (row.isImage()) {
@@ -103,6 +114,13 @@ class FileUiState {
         private const val RENAME = "rename"
         private const val RENAME_FOLDER = "rename-folder"
         private const val NEW_FOLDER = "new-folder"
+        private const val VIEWER = "viewer"
+        const val MOST_SAVED_IMAGES = 1_000
+
+        private fun around(place: ViewerRequest): ViewerRequest {
+            val from = (place.index - MOST_SAVED_IMAGES / 2).coerceIn(0, (place.ids.size - MOST_SAVED_IMAGES).coerceAtLeast(0))
+            return ViewerRequest(place.ids.drop(from).take(MOST_SAVED_IMAGES), place.index - from)
+        }
 
         val Saver = listSaver<FileUiState, String>(
             save = { state ->
@@ -110,15 +128,16 @@ class FileUiState {
                     is FileDialog.Rename -> listOf(RENAME, open.id, open.name)
                     is FileDialog.RenameFolder -> listOf(RENAME_FOLDER, open.id, open.name)
                     is FileDialog.NewFolder -> listOf(NEW_FOLDER, open.parentId.orEmpty())
-                    else -> emptyList()
+                    else -> state.shown?.let(::around)?.let { listOf(VIEWER, it.index.toString()) + it.ids }.orEmpty()
                 }
             },
             restore = { saved ->
                 FileUiState().apply {
-                    dialog = when (saved.first()) {
-                        RENAME -> FileDialog.Rename(saved[1], saved[2])
-                        RENAME_FOLDER -> FileDialog.RenameFolder(saved[1], saved[2])
-                        else -> FileDialog.NewFolder(saved[1].takeIf { it.isNotEmpty() })
+                    when (saved.first()) {
+                        RENAME -> dialog = FileDialog.Rename(saved[1], saved[2])
+                        RENAME_FOLDER -> dialog = FileDialog.RenameFolder(saved[1], saved[2])
+                        VIEWER -> viewer = ViewerRequest(saved.drop(2), saved[1].toInt())
+                        else -> dialog = FileDialog.NewFolder(saved[1].takeIf { it.isNotEmpty() })
                     }
                 }
             },
@@ -309,6 +328,7 @@ fun FileDialogsHost(
             request,
             env,
             onClose = { state.viewer = null },
+            onShown = state::viewerShows,
             onMessage = { Toast.makeText(context, it, Toast.LENGTH_LONG).show() },
         )
     }

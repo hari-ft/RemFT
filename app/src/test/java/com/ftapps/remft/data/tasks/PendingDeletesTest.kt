@@ -1,6 +1,8 @@
 package com.ftapps.remft.data.tasks
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -123,5 +125,41 @@ class PendingDeletesTest {
         scope.advanceTimeBy(5_100)
         scope.runCurrent()
         assertEquals(1, commits)
+    }
+
+    @Test
+    fun settlingFinishesTheWaitingAndTheRunningDeletes() {
+        val done = mutableListOf<String>()
+        val gate = CompletableDeferred<Unit>()
+        pending.schedule("a") {
+            gate.await()
+            done += "a"
+        }
+        pending.commitNow("a")
+        pending.schedule("b") { done += "b" }
+        scope.runCurrent()
+        val settled = scope.launch { pending.settleAll() }
+        scope.runCurrent()
+        assertEquals(listOf("b"), done)
+        assertFalse(settled.isCompleted)
+        gate.complete(Unit)
+        scope.runCurrent()
+        assertEquals(listOf("b", "a"), done)
+        assertTrue(settled.isCompleted)
+    }
+
+    @Test
+    fun aDeleteFromBeforeARestoreIsDroppedAndTheRowShowsAgain() {
+        var generation = 1
+        var commits = 0
+        var dropped = 0
+        val waiting = PendingDeletes(scope, window = 5_000, settle = 1_000, generation = { generation })
+        waiting.schedule("a", onDropped = { dropped++ }) { commits++ }
+        generation = 2
+        scope.advanceTimeBy(5_001)
+        scope.runCurrent()
+        assertEquals(0, commits)
+        assertEquals(1, dropped)
+        assertFalse(waiting.isPending("a"))
     }
 }

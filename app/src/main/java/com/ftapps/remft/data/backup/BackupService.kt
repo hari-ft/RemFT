@@ -188,6 +188,7 @@ class BackupService(
         onStage: (RestoreStage) -> Unit = {},
     ) = withContext(Dispatchers.IO) {
         var hold: WorkLockHold? = null
+        var replaced = false
         try {
             onStage(RestoreStage.Tasks)
             log.info("backup.restore_started", mapOf("files" to backup.manifest.fileCount, "oldApp" to (backup.oldApp != null)))
@@ -208,6 +209,7 @@ class BackupService(
                 log = log,
                 clock = clock,
             )
+            replaced = true
             log.info("backup.restored", mapOf("schema" to backup.manifest.schemaVersion, "files" to backup.manifest.fileCount))
             backup.oldApp?.let { old ->
                 log.info("oldbackup.restored", mapOf("appVersion" to old.appVersion, "format" to old.format, "files" to backup.manifest.fileCount))
@@ -223,6 +225,7 @@ class BackupService(
             }
             onStage(RestoreStage.Settings)
         } finally {
+            if (!replaced) holder.keepAfterFailedRestore()
             runCatching { backup.discard() }.onFailure { log.warn("backup.restore_discard_failed", it) }
             runCatching { hold?.release() }.onFailure { log.warn("backup.restore_lock_release_failed", it) }
         }

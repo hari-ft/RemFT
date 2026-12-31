@@ -83,7 +83,7 @@ class AutoBackupRunner(
                 throw e
             } catch (e: Exception) {
                 log.error("autobackup.mirror_check_failed", e)
-                writeStatus(DestinationStatus(now, false, (e as? OneDriveException)?.code ?: OneDriveErrors.MIRROR_CHECK))
+                writeStatus(DestinationStatus(now, false, OneDriveErrors.codeOf(e, OneDriveErrors.MIRROR_CHECK)))
                 return AutoBackupOutcome.Failed
             }
         }
@@ -97,8 +97,9 @@ class AutoBackupRunner(
             discard(zip)
             throw e
         } catch (e: Exception) {
+            discard(zip)
             log.error("autobackup.build_failed", e)
-            writeStatus(DestinationStatus(now, false, OneDriveErrors.BUILD))
+            writeStatus(DestinationStatus(now, false, OneDriveErrors.codeOf(e, OneDriveErrors.BUILD)))
             return AutoBackupOutcome.Failed
         }
 
@@ -166,7 +167,7 @@ class AutoBackupRunner(
             throw e
         } catch (e: Exception) {
             log.error("autobackup.upload_failed", e)
-            writeStatus(DestinationStatus(now, false, (e as? OneDriveException)?.code ?: OneDriveErrors.UPLOAD))
+            writeStatus(DestinationStatus(now, false, OneDriveErrors.codeOf(e, OneDriveErrors.UPLOAD)))
             return false
         }
         var pruned = 0

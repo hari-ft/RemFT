@@ -56,22 +56,25 @@ class MediaAlarmFeedback(
         mutable.value = RingFeedback(blocked = true)
     }
 
-    private fun play(uri: Uri): Boolean = try {
+    private fun play(uri: Uri): Boolean {
         val next = MediaPlayer()
-        next.setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ALARM)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build(),
-        )
-        next.setDataSource(context, uri)
-        next.isLooping = true
-        next.prepare()
-        next.start()
-        player = next
-        true
-    } catch (_: Exception) {
-        false
+        return try {
+            next.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build(),
+            )
+            next.setDataSource(context, uri)
+            next.isLooping = true
+            next.prepare()
+            next.start()
+            player = next
+            true
+        } catch (_: Exception) {
+            runCatching { next.release() }
+            false
+        }
     }
 
     override fun stop() {
