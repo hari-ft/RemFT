@@ -128,6 +128,63 @@ class SeriesScheduleTest {
     }
 
     @Test
+    fun `finishing an after-completion task near the end of its season waits for the next one`() {
+        val db = SeriesTestDb(at("2027-01-05T08:00"))
+        val due = at("2027-01-05T11:00")
+        val rule = RepeatRule(RepeatFreq.Daily, interval = 3, basis = RepeatBasis.Completion, season = winter.season)
+        val task = db.createTask(title = "Clean filter", dueAt = due, remindAt = due)
+        val series = db.start(rule, anchorAt = due, timezone = zone, template = null, fromTaskId = task)
+        db.now = at("2027-01-05T12:00")
+        db.setStatus(task, "completed")
+        val second = db.rowsOf(series).single { it.status == "open" }
+        assertEquals(at("2027-01-08T11:00"), second.dueAt)
+        db.now = at("2027-01-08T12:00")
+        db.setStatus(second.id, "completed")
+        assertEquals(at("2027-12-15T11:00"), db.rowsOf(series).single { it.status == "open" }.dueAt)
+    }
+
+    @Test
+    fun `giving an after-completion series a season moves its open task into it`() {
+        val db = SeriesTestDb(at("2026-11-20T08:00"))
+        val due = at("2026-11-21T11:00")
+        val rule = RepeatRule(RepeatFreq.Daily, interval = 3, basis = RepeatBasis.Completion)
+        val task = db.createTask(title = "Clean filter", dueAt = due, remindAt = due)
+        val series = db.start(rule, anchorAt = due, timezone = zone, template = null, fromTaskId = task)
+        db.schedule(series, rule.copy(season = winter.season))
+        val moved = db.rowsOf(series).single()
+        assertEquals(at("2026-12-15T11:00"), moved.dueAt)
+        assertEquals(at("2026-12-15T11:00"), moved.remindAt)
+        assertEquals("2026-12-15", moved.occurrenceDate)
+    }
+
+    @Test
+    fun `an after-completion task of the season moved by hand past its end stays there when the rule changes`() {
+        val db = SeriesTestDb(at("2027-01-05T08:00"))
+        val due = at("2027-01-09T11:00")
+        val rule = RepeatRule(RepeatFreq.Daily, interval = 3, basis = RepeatBasis.Completion, season = winter.season)
+        val task = db.createTask(title = "Clean filter", dueAt = due, remindAt = due)
+        val series = db.start(rule, anchorAt = due, timezone = zone, template = null, fromTaskId = task)
+        db.update(task, TaskEdit(dueAt = Edit(at("2027-01-12T11:00"))), EditScope.This)
+        db.schedule(series, rule.copy(interval = 5))
+        assertEquals(at("2027-01-12T11:00"), db.row(task).dueAt)
+        assertEquals("2027-01-09", db.row(task).occurrenceDate)
+    }
+
+    @Test
+    fun `a monthly winter series keeps arriving only inside its season`() {
+        val db = SeriesTestDb(at("2026-11-20T08:00"))
+        val rule = RepeatRule(RepeatFreq.Monthly, byMonthDay = listOf(5, 20), season = winter.season)
+        val due = at("2026-12-20T11:00")
+        val task = db.createTask(title = "Clean filter", dueAt = due, remindAt = due)
+        val series = db.start(rule, anchorAt = due, timezone = zone, template = null, fromTaskId = task)
+        for (day in listOf("2027-06-01T08:00", "2028-01-20T08:00")) db.roll(at(day))
+        assertEquals(
+            listOf("2026-12-20", "2027-01-05", "2027-12-20", "2028-01-05", "2028-12-20", "2029-01-05"),
+            db.rowsOf(series).map { it.occurrenceDate!! },
+        )
+    }
+
+    @Test
     fun `a task joins its series even when the first day is more than a year away`() {
         val db = SeriesTestDb(at("2026-12-30T12:27"))
         val rule = RepeatRule(

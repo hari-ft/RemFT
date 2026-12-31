@@ -1,10 +1,7 @@
 package com.ftapps.remft.ui.repeat
 
 import com.ftapps.remft.domain.repeat.Edit
-import com.ftapps.remft.domain.repeat.RepeatDays
 import com.ftapps.remft.domain.repeat.RepeatEditor
-import com.ftapps.remft.domain.repeat.RepeatFreq
-import com.ftapps.remft.domain.repeat.RepeatPreset
 import com.ftapps.remft.domain.repeat.RepeatRule
 import com.ftapps.remft.domain.repeat.SeriesRecord
 import com.ftapps.remft.domain.repeat.WallClock
@@ -95,23 +92,3 @@ data class RepeatTiming(
         }
     }
 }
-
-val RepeatShortcuts: List<RepeatPreset> = listOf(RepeatPreset.Weekdays, RepeatPreset.Quarterly, RepeatPreset.HalfYearly)
-
-val RepeatEditor.shownInterval: Int get() = if (freq == RepeatFreq.Monthly && interval == 1) step else interval
-
-val RepeatEditor.shownWeekdays: Set<String> get() = weekdays.ifEmpty { setOf(RepeatDays.weekdayCode(anchor)) }
-
-fun RepeatEditor.withShownInterval(value: Int): RepeatEditor = when {
-    freq != RepeatFreq.Monthly -> withInterval(value)
-    value == 3 || value == 6 -> copy(interval = 1, step = value)
-    else -> copy(step = 1).withInterval(value)
-}
-
-fun RepeatEditor.tapWeekday(day: String): RepeatEditor = copy(weekdays = shownWeekdays).toggleWeekday(day)
-
-fun RepeatEditor.tapFreq(value: RepeatFreq): RepeatEditor =
-    if (freq == value && activePreset !in RepeatShortcuts) this else withFreq(value)
-
-fun RepeatEditor.tapShortcut(preset: RepeatPreset): RepeatEditor =
-    if (activePreset == preset) withFreq(freq) else applyPreset(preset)

@@ -114,8 +114,25 @@ class RepeatEditorTest {
         waitFor { compose.onAllNodesWithTagCount("$tag-dialog") == 0 }
     }
 
+    private fun open(row: String) {
+        tap("repeat-row-$row")
+        compose.waitForIdle()
+    }
+
+    private fun value(row: String, text: String) =
+        compose.onNodeWithTag("repeat-row-$row-value", useUnmergedTree = true).assertTextEquals(text)
+
+    private fun next(text: String, line: Int = 0) = compose.onNodeWithTag("repeat-next-$line").assertTextEquals(text)
+
+    private fun day(iso: String): String = LocalDate.parse(iso).let {
+        "${it.dayOfWeek.name.take(3).lowercase().replaceFirstChar(Char::uppercase)} ${DateFormats.date(it.atStartOfDay(), DateFormatId.System)}".replace(' ', '\u00A0')
+    }
+
+    private fun nextDays(vararg days: String) = next("Next: ${days.joinToString(" · ", transform = ::day)}")
+
     private fun pickWinter() {
         tap("repeat-preset-daily")
+        open("dates")
         tap("repeat-season-on")
         pickSeasonDay("repeat-season-from", 12, 15)
         pickSeasonDay("repeat-season-to", 1, 10)
@@ -138,40 +155,134 @@ class RepeatEditorTest {
     }
 
     @Test
-    fun quarterlyNamesItsMonthsAndPreviewsFiveDates() {
+    fun everyThirdMonthNamesItsMonthsAndItsNextDates() {
         var saved: RepeatRule? = null
         editor { saved = it.rule }
-        compose.onNodeWithTag("repeat-preset-quarterly").performClick()
-        compose.onNodeWithTag("repeat-preset-quarterly").assertIsSelected()
+        nextDays("2026-11-21", "2026-12-21", "2027-01-21")
+        compose.onNodeWithTag("repeat-interval").performTextReplacement("3")
         sentence("Quarterly on the 21st (Feb, May, Aug, Nov) · no end")
-        listOf("2026-11-21", "2027-02-21", "2027-05-21", "2027-08-21", "2027-11-21").forEach {
-            compose.onNodeWithTag("repeat-preview-$it", useUnmergedTree = true).assertTextEquals(
-                LocalDate.parse(it).let { d -> "%02d/%02d/%d".format(d.dayOfMonth, d.monthValue, d.year) },
-            )
-        }
+        nextDays("2026-11-21", "2027-02-21", "2027-05-21")
+        value("on", "The 21st · Feb, May, Aug, Nov")
+        open("on")
+        assertEquals(1, compose.onAllNodesWithTagCount("repeat-months"))
         compose.onNodeWithTag("repeat-save").performClick()
         assertEquals(listOf(2, 5, 8, 11), saved?.byMonth)
         assertEquals(listOf(21), saved?.byMonthDay)
     }
 
     @Test
-    fun afterCompletionTakesAnEndATimeAndARing() {
+    fun theRowsShowTheirValuesAndOpenOneAtATime() {
+        editor()
+        value("on", "The 21st")
+        value("dates", "All year")
+        value("time", clock(10))
+        value("ends", "Never")
+        value("next", "On a schedule")
+        assertEquals(0, compose.onAllNodesWithTagCount("repeat-day-21"))
+        open("on")
+        assertEquals(1, compose.onAllNodesWithTagCount("repeat-day-21"))
+        open("ends")
+        assertEquals(0, compose.onAllNodesWithTagCount("repeat-day-21"))
+        tap("repeat-end-count")
+        value("ends", "After 10 times")
+        open("ends")
+        assertEquals(0, compose.onAllNodesWithTagCount("repeat-end-count"))
+        tap("repeat-preset-daily")
+        assertEquals(0, compose.onAllNodesWithTagCount("repeat-row-on"))
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp")
+    fun aRowThatGrowsStaysInViewOnASmallScreen() {
+        editor()
+        open("ends")
+        compose.onNodeWithTag("repeat-end-count").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("repeat-count").assertIsDisplayed()
+        val field = compose.onNodeWithTag("repeat-count").fetchSemanticsNode()
+        assertEquals(field.size.height.toFloat(), field.boundsInRoot.height, 1f)
+    }
+
+    @Test
+    fun theNumberStaysWhenTheUnitChanges() {
+        var saved: RepeatRule? = null
+        editor { saved = it.rule }
+        compose.onNodeWithTag("repeat-interval").performTextReplacement("2")
+        tap("repeat-preset-weekly")
+        compose.onNodeWithTag("repeat-interval").assertTextContains("2")
+        sentence("Every 2 weeks on Saturday · no end")
+        tap("repeat-preset-weekdays")
+        sentence("Every 2 weeks on weekdays · no end")
+        tap("repeat-preset-weekdays")
+        compose.onNodeWithTag("repeat-save").performClick()
+        assertEquals(RepeatRule(RepeatFreq.Weekly, interval = 2, byWeekday = listOf(WeekdayPick("SA"))), saved)
+    }
+
+    @Test
+    fun afterCompletionTakesDatesAnEndATimeAndARing() {
         var saved: RepeatChoice? = null
         editor { saved = it }
-        compose.onNodeWithTag("repeat-basis-completion").performClick()
-        sentence("1 day after completion · no end")
-        compose.onNodeWithTag("repeat-after-interval").performTextReplacement("3")
-        sentence("3 days after completion · no end")
-        compose.onNodeWithTag("repeat-after-unit-weeks").performClick()
+        open("next")
+        tap("repeat-basis-completion")
+        sentence("1 month after completion · no end")
+        value("next", "After completion")
+        next("If you complete it today: ${day("2026-12-20")}")
+        assertEquals(0, compose.onAllNodesWithTagCount("repeat-preset-yearly"))
+        assertEquals(0, compose.onAllNodesWithTagCount("repeat-row-on"))
+        compose.onNodeWithTag("repeat-interval").performScrollTo().performTextReplacement("3")
+        tap("repeat-preset-weekly")
+        assertEquals(0, compose.onAllNodesWithTagCount("repeat-weekday-MO"))
         sentence("3 weeks after completion · no end")
-        assertEquals(0, compose.onAllNodesWithTagCount("repeat-season-on"))
+        open("dates")
+        tap("repeat-season-on")
+        pickSeasonDay("repeat-season-from", 12, 15)
+        pickSeasonDay("repeat-season-to", 1, 10)
+        sentence("3 weeks after completion, 15 Dec to 10 Jan · no end")
+        next("If you complete it today: ${day("2026-12-15")}")
+        open("time")
         tap("repeat-ring-before")
         rings("Rings at ${clock(9)} and ${clock(10)}")
-        compose.onNodeWithTag("repeat-end-count").performScrollTo().performClick()
+        open("ends")
+        tap("repeat-end-count")
         compose.onNodeWithTag("repeat-count").performScrollTo().performTextReplacement("4")
         compose.onNodeWithTag("repeat-save").performClick()
-        val rule = RepeatRule(RepeatFreq.Weekly, interval = 3, end = RepeatEnd.Count(4), basis = RepeatBasis.Completion)
+        val rule = RepeatRule(
+            RepeatFreq.Weekly,
+            interval = 3,
+            end = RepeatEnd.Count(4),
+            basis = RepeatBasis.Completion,
+            season = RepeatSeason(MonthDay.of(12, 15), MonthDay.of(1, 10)),
+        )
         assertEquals(RepeatChoice(rule, LocalTime.of(10, 0), 60), saved)
+    }
+
+    @Test
+    fun aMonthlyRepeatCanBeLimitedToDatesToo() {
+        var saved: RepeatRule? = null
+        editor { saved = it.rule }
+        open("dates")
+        tap("repeat-season-on")
+        pickSeasonDay("repeat-season-from", 12, 1)
+        pickSeasonDay("repeat-season-to", 2, 28)
+        value("dates", "1 Dec to 28 Feb")
+        sentence("Every month on the 21st, 1 Dec to 28 Feb · no end")
+        nextDays("2026-12-21", "2027-01-21", "2027-02-21")
+        tap("repeat-preset-yearly")
+        next("No upcoming dates")
+        compose.onNodeWithTag("repeat-save").assertIsNotEnabled()
+        open("on")
+        tap("repeat-month-1")
+        nextDays("2027-01-21", "2028-01-21", "2029-01-21")
+        compose.onNodeWithTag("repeat-save").assertIsEnabled().performClick()
+        assertEquals(
+            RepeatRule(
+                RepeatFreq.Yearly,
+                byMonthDay = listOf(21),
+                byMonth = listOf(1, 11),
+                season = RepeatSeason(MonthDay.of(12, 1), MonthDay.of(2, 28)),
+            ),
+            saved,
+        )
     }
 
     @Test
@@ -196,11 +307,12 @@ class RepeatEditorTest {
         compose.onNodeWithTag("repeat-season-from").assertTextContains("15 Dec")
         compose.onNodeWithTag("repeat-season-to").assertTextContains("10 Jan")
         compose.onNodeWithTag("repeat-season-hint").assertTextEquals("These days apply every year")
-        compose.onNodeWithTag("repeat-time").assertTextEquals(clock(11))
+        value("dates", "15 Dec to 10 Jan")
+        value("time", clock(11))
         sentence("Every day, 15 Dec to 10 Jan · no end")
         rings("Rings at ${clock(11)}")
-        compose.onNodeWithTag("repeat-preview-2026-12-31", useUnmergedTree = true).assertTextEquals("31 Dec 2026 to 10 Jan 2027 · 11 times")
-        compose.onNodeWithTag("repeat-preview-2027-12-15", useUnmergedTree = true).assertTextEquals("15 Dec 2027 to 10 Jan 2028 · 27 times")
+        next("Next: 31 Dec 2026 to 10 Jan 2027 · 11 times")
+        next("Then: 15 Dec 2027 to 10 Jan 2028 · 27 times", line = 1)
         compose.onNodeWithTag("repeat-save").performClick()
         val winter = RepeatRule(RepeatFreq.Daily, season = RepeatSeason(MonthDay.of(12, 15), MonthDay.of(1, 10)))
         assertEquals(RepeatChoice(winter, LocalTime.of(11, 0), 0), saved)
@@ -211,6 +323,7 @@ class RepeatEditorTest {
         var saved: RepeatRule? = null
         val season = RepeatSeason(MonthDay.of(6, 1), MonthDay.of(9, 30))
         editor(RepeatRule(RepeatFreq.Weekly, byWeekday = listOf(WeekdayPick("SA")), season = season)) { saved = it.rule }
+        open("dates")
         compose.onNodeWithTag("repeat-season-on").assertIsSelected()
         sentence("Every week on Saturday, 1 Jun to 30 Sep · no end")
         tap("repeat-season-off")
@@ -223,6 +336,7 @@ class RepeatEditorTest {
     @Test
     fun aSeasonDayFollowsTheLengthOfItsMonth() {
         editor(RepeatRule(RepeatFreq.Daily, season = RepeatSeason(MonthDay.of(1, 31), MonthDay.of(4, 30))))
+        open("dates")
         tap("repeat-season-from")
         waitFor { compose.onAllNodesWithTagCount("repeat-season-from-dialog") == 1 }
         compose.onNodeWithTag("repeat-season-from-day-31").assertIsSelected()
@@ -238,6 +352,7 @@ class RepeatEditorTest {
     fun severalDaysOfTheMonthAndSeveralMonths() {
         var saved: RepeatRule? = null
         editor { saved = it.rule }
+        open("on")
         compose.onNodeWithTag("repeat-day-21").assertIsSelected().assertContentDescriptionEquals("Day 21")
         compose.onNodeWithTag("repeat-day-1").assertIsNotSelected()
         tap("repeat-day-1")
@@ -259,6 +374,7 @@ class RepeatEditorTest {
     @Test
     fun theDay31SaysWhatShortMonthsDo() {
         editor()
+        open("on")
         assertEquals(0, compose.onAllNodesWithTagCount("repeat-clamp-hint"))
         tap("repeat-day-31")
         compose.onNodeWithTag("repeat-clamp-hint").assertTextEquals("In short months this moves to the last day")
@@ -268,6 +384,7 @@ class RepeatEditorTest {
     fun anUrgentTaskCanAlsoRingAnHourBefore() {
         var saved: RepeatChoice? = null
         editor { saved = it }
+        open("time")
         compose.onNodeWithTag("repeat-ring-at").assertIsSelected().assertTextEquals("At this time")
         rings("Rings at ${clock(10)}")
         assertEquals(0, compose.onAllNodesWithTagCount("repeat-ring-keep"))
@@ -275,6 +392,7 @@ class RepeatEditorTest {
         tap("repeat-ring-before")
         rings("Rings at ${clock(9)} and ${clock(10)}")
         compose.onNodeWithTag("repeat-save").performClick()
+        value("time", "${clock(10)} · Also 1 hour before")
         assertEquals(60, saved?.remindMinutesBefore)
     }
 
@@ -282,6 +400,8 @@ class RepeatEditorTest {
     fun aNormalTaskRingsOnceAndKeepsItsOwnReminder() {
         var saved: RepeatChoice? = null
         editor(timing = RepeatTiming(anchor, LocalTime.of(10, 0), 30, isUrgent = false)) { saved = it }
+        value("time", "${clock(10)} · 30 min before")
+        open("time")
         compose.onNodeWithTag("repeat-ring-keep").assertIsSelected().assertTextEquals("30 min before")
         rings("Rings at ${clock(9, 30)}")
         compose.onNodeWithTag("repeat-ring-before").assertTextEquals("1 hour before")
@@ -389,7 +509,8 @@ class RepeatEditorTest {
         show { TaskDetailScreen(taskId = id, onBack = {}) }
         waitFor { compose.onAllNodesWithTagCount("repeat-switch") == 1 }
         tap("repeat-switch")
-        waitFor { compose.onAllNodesWithTagCount("repeat-ring-at") == 1 }
+        waitFor { compose.onAllNodesWithTagCount("repeat-row-time") == 1 }
+        open("time")
         compose.onNodeWithTag("repeat-ring-before").assertIsSelected()
         tap("repeat-ring-at")
         compose.onNodeWithTag("repeat-save").performClick()
@@ -406,7 +527,8 @@ class RepeatEditorTest {
         show { TaskDetailScreen(taskId = ids[1], onBack = {}) }
         waitFor { compose.onAllNodesWithTagCount("repeat-change") == 1 }
         tap("repeat-change")
-        waitFor { compose.onAllNodesWithTagCount("repeat-time") == 1 }
+        waitFor { compose.onAllNodesWithTagCount("repeat-row-time") == 1 }
+        open("time")
         compose.onNodeWithTag("repeat-time").assertTextEquals(clock(10))
         compose.onNodeWithTag("repeat-weekday-SA").assertIsSelected()
         tap("repeat-time")
@@ -519,6 +641,7 @@ class RepeatEditorTest {
         compose.onNodeWithTag("repeat-save").assertIsNotEnabled()
         compose.onNodeWithTag("repeat-interval").performScrollTo().performTextReplacement("2")
         compose.onNodeWithTag("repeat-save").assertIsEnabled()
+        open("ends")
         compose.onNodeWithTag("repeat-end-count").performScrollTo().performClick()
         compose.onNodeWithTag("repeat-count").performScrollTo().performTextReplacement("0")
         compose.onNodeWithTag("repeat-save").assertIsNotEnabled()
@@ -548,11 +671,14 @@ class RepeatEditorTest {
         val tester = restorableEditor { saved = it }
         pickWinter()
         compose.onNodeWithTag("repeat-interval").performScrollTo().performTextReplacement("3")
+        open("time")
         tap("repeat-ring-before")
+        open("ends")
         tap("repeat-end-count")
 
         tester.emulateSavedInstanceStateRestore()
 
+        compose.onNodeWithTag("repeat-end-count").assertIsSelected()
         compose.onNodeWithTag("repeat-interval").performScrollTo().assertTextContains("3")
         compose.onNodeWithTag("repeat-save").performClick()
         val winter = RepeatSeason(MonthDay.of(12, 15), MonthDay.of(1, 10))
@@ -564,6 +690,7 @@ class RepeatEditorTest {
         var saved: RepeatChoice? = null
         val tester = restorableEditor { saved = it }
         tap("repeat-preset-daily")
+        open("dates")
         tap("repeat-season-on")
         tap("repeat-season-from")
         waitFor { compose.onAllNodesWithTagCount("repeat-season-from-dialog") == 1 }

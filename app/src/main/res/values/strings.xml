@@ -575,9 +575,6 @@
     <string name="repeat_switchSubtitle">Create this task again on a schedule</string>
     <string name="repeat_change">Change</string>
     <string name="repeat_dialogTitle">Repeat</string>
-    <string name="repeat_presets">How often</string>
-    <string name="repeat_preset_quarterly">Quarterly</string>
-    <string name="repeat_preset_halfYearly">Half-yearly</string>
     <string name="repeat_preset_weekdays">Weekdays</string>
     <string name="repeat_mode_monthDay">By date</string>
     <string name="repeat_mode_nthWeekday">Nth weekday</string>
@@ -587,13 +584,11 @@
     <string name="repeat_clampHint">In short months this moves to the last day</string>
     <string name="repeat_clampHintYearly">This month is shorter, so it moves to its last day</string>
     <string name="repeat_clampHintLeap">In years without 29 February this moves to the 28th</string>
-    <string name="repeat_afterDayHint">In a short month the window can fall outside it — check the preview</string>
+    <string name="repeat_afterDayHint">In a short month the window can fall outside it. Check the next dates at the top</string>
     <string name="repeat_ordinalLabel">Which one</string>
     <string name="repeat_weekdayLabel">Day</string>
     <string name="repeat_intervalLabel">Every</string>
-    <string name="repeat_next5">Next 5</string>
     <string name="repeat_noUpcoming">No upcoming dates</string>
-    <string name="repeat_endLabel">Ends</string>
     <string name="repeat_end_never">Never</string>
     <string name="repeat_end_until">On a date</string>
     <string name="repeat_end_count">After…</string>
@@ -659,10 +654,7 @@
     <string name="repeat_after_monthly">1 month after completion</string>
     <string name="repeat_after_monthlyN">{n} months after completion</string>
     <string name="repeat_after_intervalLabel">Repeat after</string>
-    <string name="repeat_after_unit_days">days</string>
-    <string name="repeat_after_unit_weeks">weeks</string>
-    <string name="repeat_after_unit_months">months</string>
-    <string name="repeat_after_previewTitle">If you complete it today</string>
+    <string name="repeat_after_next">If you complete it today: {date}</string>
     <string name="repeat_after_hint">Counted from the moment you complete it, early or late. The time of day stays.</string>
     <string name="markdown_copyCode">Copy code</string>
     <string name="markdown_copied">Copied</string>

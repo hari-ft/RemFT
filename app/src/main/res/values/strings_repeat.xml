@@ -24,24 +24,20 @@
         <item quantity="one">year</item>
         <item quantity="other">years</item>
     </plurals>
-    <string name="repeat_days_label">Which days</string>
     <string name="repeat_day_last">Last day</string>
     <string name="repeat_day_a11y">Day {n}</string>
     <string name="repeat_ordinal_last">last</string>
-    <string name="repeat_season_label">Time of year</string>
     <string name="repeat_season_off">All year</string>
     <string name="repeat_season_on">Only between</string>
     <string name="repeat_season_from">From</string>
     <string name="repeat_season_to">To</string>
     <string name="repeat_season_hint">These days apply every year</string>
-    <string name="repeat_season_previewTitle">Coming up</string>
     <string name="repeat_season_run">{from} to {to} · {times}</string>
     <string name="repeat_season_runOneDay">{day} · {times}</string>
     <plurals name="repeat_season_times">
         <item quantity="one">%d time</item>
         <item quantity="other">%d times</item>
     </plurals>
-    <string name="repeat_time_label">Time</string>
     <string name="repeat_ring_at">At this time</string>
     <string name="repeat_ring_before">{duration} before</string>
     <string name="repeat_ring_alsoBefore">Also {duration} before</string>
@@ -57,5 +53,17 @@
     <plurals name="repeat_end_times">
         <item quantity="one">time</item>
         <item quantity="other">times</item>
+    </plurals>
+    <string name="repeat_row_on">On</string>
+    <string name="repeat_row_dates">Dates</string>
+    <string name="repeat_row_time">Time</string>
+    <string name="repeat_row_ends">Ends</string>
+    <string name="repeat_row_next">Next one</string>
+    <string name="repeat_next">Next: {dates}</string>
+    <string name="repeat_then">Then: {dates}</string>
+    <string name="repeat_season_range">{from} to {to}</string>
+    <plurals name="repeat_end_afterTimes">
+        <item quantity="one">After %d time</item>
+        <item quantity="other">After %d times</item>
     </plurals>
 </resources>

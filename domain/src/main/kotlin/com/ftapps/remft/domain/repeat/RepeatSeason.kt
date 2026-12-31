@@ -17,6 +17,9 @@ data class RepeatSeason(val from: MonthDay, val to: MonthDay) {
     fun startYearOf(day: LocalDate): Int? = listOf(day.year, day.year - 1)
         .firstOrNull { day >= startIn(it) && day <= endOfSeasonStartedIn(it) }
 
+    fun onOrAfter(day: LocalDate): LocalDate =
+        if (startYearOf(day) != null) day else listOf(day.year, day.year + 1).map(::startIn).first { it > day }
+
     fun toJson(): JsonObject = buildJsonObject {
         put("from", key(from))
         put("to", key(to))

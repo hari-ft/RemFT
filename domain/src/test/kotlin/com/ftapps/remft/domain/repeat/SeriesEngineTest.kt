@@ -12,6 +12,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.MonthDay
 import java.time.ZoneOffset
 
 class SeriesEngineTest {
@@ -796,6 +797,14 @@ class SeriesEngineTest {
         val next = days(moved.seriesId!!)
         assertEquals(listOf("2027-05-19", "2027-06-16", "2027-07-21"), next.take(3))
         expectNoDuplicates(allDueDays())
+    }
+
+    @Test
+    fun `ruleFollowingDay - a yearly day follows only where its season has it`() {
+        val winter = RepeatSeason(MonthDay.of(12, 15), MonthDay.of(1, 10))
+        val rule = RepeatRule(RepeatFreq.Yearly, byMonthDay = listOf(20), byMonth = listOf(12), season = winter)
+        assertEquals(rule.copy(byMonthDay = listOf(5), byMonth = listOf(1)), follow(rule, from = "2026-12-20", to = "2027-01-05"))
+        assertNull(follow(rule, from = "2026-12-20", to = "2027-03-05"))
     }
 
     @Test

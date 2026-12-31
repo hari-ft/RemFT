@@ -4,7 +4,6 @@ import com.ftapps.remft.domain.settings.DateFormatId
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -113,17 +112,76 @@ class RepeatSeasonTest {
     }
 
     @Test
-    fun `only daily and weekly calendar repeats take a season`() {
-        assertNull(validateRepeatRule(daily))
-        assertNotNull(validateRepeatRule(RepeatRule(RepeatFreq.Monthly, season = winter)))
-        assertNotNull(validateRepeatRule(RepeatRule(RepeatFreq.Yearly, season = winter)))
-        assertNotNull(validateRepeatRule(daily.copy(basis = RepeatBasis.Completion)))
+    fun `every kind of repeat takes a season and survives saving`() {
+        val rules = listOf(
+            daily,
+            RepeatRule(RepeatFreq.Weekly, byWeekday = listOf(WeekdayPick("MO")), season = winter),
+            RepeatRule(RepeatFreq.Monthly, interval = 2, byMonthDay = listOf(20), season = winter),
+            RepeatRule(RepeatFreq.Yearly, byMonthDay = listOf(5), byMonth = listOf(1), season = winter),
+            daily.copy(interval = 3, basis = RepeatBasis.Completion),
+        )
+        for (rule in rules) {
+            assertNull(rule.toString(), validateRepeatRule(rule))
+            assertEquals(rule, RepeatRule.fromJsonString(rule.toJsonString()))
+        }
+    }
+
+    @Test
+    fun `days of the month only inside the season`() {
+        val rule = RepeatRule(RepeatFreq.Monthly, byMonthDay = listOf(5, 20), season = winter)
+        assertEquals(listOf("2026-12-20", "2027-01-05", "2027-12-20", "2028-01-05"), days(rule, "2026-11-21", max = 4))
+        val firstMonday = RepeatRule(RepeatFreq.Monthly, byWeekday = listOf(WeekdayPick("MO", 1)), season = winter)
+        assertEquals(listOf("2027-01-04", "2028-01-03"), days(firstMonday, "2026-11-21", max = 2))
+    }
+
+    @Test
+    fun `every second month starts again with the first month of each season`() {
+        val rule = RepeatRule(
+            RepeatFreq.Monthly,
+            interval = 2,
+            byMonthDay = listOf(15),
+            season = RepeatSeason(MonthDay.of(11, 1), MonthDay.of(4, 30)),
+        )
+        assertEquals(
+            listOf("2026-11-15", "2027-01-15", "2027-03-15", "2027-11-15", "2028-01-15", "2028-03-15"),
+            days(rule, "2026-11-10", max = 6),
+        )
+    }
+
+    @Test
+    fun `days of the year only inside the season, every year or every second one`() {
+        val rule = RepeatRule(RepeatFreq.Yearly, byMonthDay = listOf(5), byMonth = listOf(1, 7), season = winter)
+        assertEquals(listOf("2027-01-05", "2028-01-05", "2029-01-05"), days(rule, "2026-11-21", max = 3))
+        assertEquals(listOf("2028-01-05", "2030-01-05"), days(rule.copy(interval = 2), "2026-11-21", max = 2))
+    }
+
+    @Test
+    fun `days that never fall inside the season plan nothing and cannot be saved`() {
+        val rule = RepeatRule(RepeatFreq.Yearly, byMonthDay = listOf(5), byMonth = listOf(7), season = winter)
+        assertTrue(days(rule, "2026-11-21").isEmpty())
+        assertFalse(RepeatEditor.open(LocalDate.of(2026, 11, 21), rule).isValid())
+    }
+
+    @Test
+    fun `after completion waits for the next season`() {
+        val rule = daily.copy(interval = 3, basis = RepeatBasis.Completion)
+        assertEquals("2027-01-08", Recurrence.nextAfterCompletion(rule, "2027-01-05"))
+        assertEquals("2027-12-15", Recurrence.nextAfterCompletion(rule, "2027-01-09"))
+        assertNull(Recurrence.nextAfterCompletion(rule.copy(end = RepeatEnd.Until("2027-06-01")), "2027-01-09"))
+        assertEquals(LocalDateTime.of(2026, 12, 15, 11, 0), RepeatEditor.firstRepeatDue(rule, LocalDateTime.of(2026, 11, 21, 11, 0)))
+        assertEquals(LocalDateTime.of(2027, 1, 2, 11, 0), RepeatEditor.firstRepeatDue(rule, LocalDateTime.of(2027, 1, 2, 11, 0)))
+        assertEquals("3 days after completion, 15 Dec to 10 Jan · no end", RepeatSentence(EnglishRepeatStrings).sentence(rule, DateFormatId.DmyDot))
+        assertEquals(
+            """{"freq":"daily","interval":3,"end":{"type":"never"},"basis":"completionSeason","season":{"from":"12-15","to":"01-10"}}""",
+            rule.toJsonString(),
+        )
+        assertNull(RepeatRule.fromJsonString("""{"freq":"daily","interval":3,"basis":"completionSeason"}"""))
     }
 
     @Test
     fun `the editor builds, describes, previews and reopens it`() {
         val editor = RepeatEditor.open(LocalDate.of(2026, 12, 31))
-            .withFreq(RepeatFreq.Daily)
+            .withUnit(RepeatFreq.Daily)
             .withSeasonFrom(MonthDay.of(12, 15))
             .withSeasonTo(MonthDay.of(1, 10))
         assertEquals(daily, editor.rule)
@@ -140,13 +198,26 @@ class RepeatSeasonTest {
     }
 
     @Test
-    fun `switching to months or after completion leaves the season out and switching back keeps it`() {
+    fun `the season stays whatever else changes`() {
         val editor = RepeatEditor.open(LocalDate.of(2026, 12, 31), daily)
-        assertNull(editor.withFreq(RepeatFreq.Monthly).rule.season)
-        assertNull(editor.copy(basis = RepeatBasis.Completion).rule.season)
-        assertEquals(winter, editor.withFreq(RepeatFreq.Monthly).withFreq(RepeatFreq.Weekly).rule.season)
+        for (unit in RepeatFreq.entries) assertEquals(winter, editor.withUnit(unit).rule.season)
+        assertEquals(winter, editor.withBasis(RepeatBasis.Completion).rule.season)
         assertNull(editor.copy(inSeason = false).rule.season)
         assertTrue(editor.copy(inSeason = false).seasonPreview().isEmpty())
+    }
+
+    @Test
+    fun `every third month counts from the start of the season instead of fixed months`() {
+        val quarterly = RepeatEditor.open(LocalDate.of(2026, 12, 20)).withEvery(3)
+        assertTrue(quarterly.picksCycle)
+        val seasonal = quarterly.copy(inSeason = true, season = RepeatSeason(MonthDay.of(12, 1), MonthDay.of(6, 30)))
+        assertFalse(seasonal.picksCycle)
+        assertEquals(RepeatRule(RepeatFreq.Monthly, interval = 3, byMonthDay = listOf(20), season = seasonal.season), seasonal.rule)
+        assertEquals(listOf("2026-12-20", "2027-03-20", "2027-06-20", "2027-12-20"), seasonal.preview(max = 4))
+        assertEquals("Quarterly on the 20th, 1 Dec to 30 Jun · no end", RepeatSentence(EnglishRepeatStrings).sentence(seasonal.rule, DateFormatId.DmyDot, "2026-12-20"))
+        val reopened = RepeatEditor.open(LocalDate.of(2026, 12, 20), seasonal.rule)
+        assertEquals(seasonal.rule, reopened.rule)
+        assertEquals(3, reopened.every)
     }
 
     @Test
@@ -155,7 +226,7 @@ class RepeatSeasonTest {
         assertEquals(RepeatRule(RepeatFreq.Monthly, byMonthDay = listOf(1, 10, 25, -1)), monthly.rule)
         assertEquals(monthly.rule, RepeatEditor.open(LocalDate.of(2026, 1, 10), monthly.rule).rule)
         assertEquals(listOf("2026-01-10", "2026-01-25", "2026-01-31", "2026-02-01"), monthly.preview(max = 4))
-        val yearly = RepeatEditor.open(LocalDate.of(2026, 1, 10)).withFreq(RepeatFreq.Yearly).toggleMonth(7).toggleMonth(3)
+        val yearly = RepeatEditor.open(LocalDate.of(2026, 1, 10)).withUnit(RepeatFreq.Yearly).toggleMonth(7).toggleMonth(3)
         assertEquals(RepeatRule(RepeatFreq.Yearly, byMonthDay = listOf(10), byMonth = listOf(1, 3, 7)), yearly.rule)
         assertEquals(yearly.rule, RepeatEditor.open(LocalDate.of(2026, 1, 10), yearly.rule).rule)
     }

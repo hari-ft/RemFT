@@ -1,6 +1,7 @@
 package com.ftapps.remft.domain.repeat
 
 import java.time.LocalDate
+import java.time.YearMonth
 
 object Recurrence {
     private const val IterationGuard = 20000
@@ -71,11 +72,12 @@ object Recurrence {
         val from = RepeatDays.parse(completedDay) ?: throw IllegalArgumentException("completedDay must be a YYYY-MM-DD date")
         val end = rule.end
         if (end is RepeatEnd.Count && emitted >= end.count) return null
-        val next = when (rule.freq) {
+        val counted = when (rule.freq) {
             RepeatFreq.Daily -> from.plusDays(rule.interval.toLong())
             RepeatFreq.Weekly -> from.plusDays(rule.interval * 7L)
             RepeatFreq.Monthly, RepeatFreq.Yearly -> monthShift(from, rule.interval)
         }
+        val next = rule.season?.onOrAfter(counted) ?: counted
         val until = if (end is RepeatEnd.Until) RepeatDays.parse(end.until) else null
         if (until != null && next > until) return null
         return RepeatDays.key(next)
@@ -175,16 +177,33 @@ object Recurrence {
             }
 
     private fun seasonDays(rule: RepeatRule, anchor: LocalDate, start: LocalDate, end: LocalDate): List<LocalDate> {
-        if (rule.freq == RepeatFreq.Daily) {
-            return generateSequence(start) { it.plusDays(rule.interval.toLong()) }.takeWhile { it <= end }.toList()
+        val days = when (rule.freq) {
+            RepeatFreq.Daily -> generateSequence(start) { it.plusDays(rule.interval.toLong()) }.takeWhile { it <= end }
+            RepeatFreq.Weekly -> {
+                val targets = weekdayTargets(rule, anchor)
+                generateSequence(startOfWeek(start)) { it.plusDays(rule.interval * 7L) }
+                    .takeWhile { it <= end }
+                    .flatMap { week -> targets.asSequence().map { week.plusDays(it.toLong()) } }
+            }
+            RepeatFreq.Monthly ->
+                generateSequence(YearMonth.from(start)) { it.plusMonths(rule.interval.toLong()) }
+                    .takeWhile { it <= YearMonth.from(end) }
+                    .filter { rule.byMonth.isEmpty() || it.monthValue in rule.byMonth }
+                    .flatMap { daysOf(rule, it, anchor) }
+            RepeatFreq.Yearly ->
+                (start.year..end.year).asSequence()
+                    .filter { (it - anchor.year) % rule.interval == 0 }
+                    .flatMap { year -> yearlyMonths(rule, anchor).asSequence().map { YearMonth.of(year, it) } }
+                    .flatMap { daysOf(rule, it, anchor) }
         }
-        val targets = weekdayTargets(rule, anchor)
-        return generateSequence(startOfWeek(start)) { it.plusDays(rule.interval * 7L) }
-            .takeWhile { it <= end }
-            .flatMap { week -> targets.asSequence().map { week.plusDays(it.toLong()) } }
-            .filter { it in start..end }
-            .toList()
+        return days.filter { it in start..end }.toList()
     }
+
+    private fun daysOf(rule: RepeatRule, month: YearMonth, anchor: LocalDate): Sequence<LocalDate> =
+        daysInMonthFor(rule, month.year, month.monthValue, anchor).asSequence().map(month::atDay)
+
+    private fun yearlyMonths(rule: RepeatRule, anchor: LocalDate): List<Int> =
+        if (rule.byMonth.isNotEmpty()) rule.byMonth.toSortedSet().toList() else listOf(anchor.monthValue)
 
     private fun weekdayTargets(rule: RepeatRule, anchor: LocalDate): List<Int> =
         if (rule.byWeekday.isNotEmpty()) {
@@ -211,8 +230,7 @@ object Recurrence {
         }
         RepeatFreq.Yearly -> {
             val year = anchor.year + step * rule.interval
-            val months = if (rule.byMonth.isNotEmpty()) rule.byMonth.toSortedSet().toList() else listOf(anchor.monthValue)
-            months.flatMap { month -> daysInMonthFor(rule, year, month, anchor).map { LocalDate.of(year, month, it) } }
+            yearlyMonths(rule, anchor).flatMap { month -> daysInMonthFor(rule, year, month, anchor).map { LocalDate.of(year, month, it) } }
         }
     }
 

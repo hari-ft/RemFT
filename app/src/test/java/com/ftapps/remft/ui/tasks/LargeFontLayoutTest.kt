@@ -227,6 +227,7 @@ class LargeFontLayoutTest {
         repeatEditor(fontScale)
         listOf("MO", "TU", "WE", "TH", "FR", "SA", "SU").forEach { assertFits("repeat-weekday-$it") }
         compose.onNodeWithTag("repeat-preset-yearly").performScrollTo().performClick()
+        compose.onNodeWithTag("repeat-row-on").performScrollTo().performClick()
         compose.waitForIdle()
         (1..12).forEach { assertFits("repeat-month-$it") }
     }
@@ -254,6 +255,7 @@ class LargeFontLayoutTest {
     private fun monthlyEditor(fontScale: Float) {
         repeatEditor(fontScale)
         compose.onNodeWithTag("repeat-preset-monthly").performScrollTo().performClick()
+        compose.onNodeWithTag("repeat-row-on").performScrollTo().performClick()
         compose.waitForIdle()
     }
 
@@ -261,7 +263,10 @@ class LargeFontLayoutTest {
     @Config(qualifiers = "w360dp-h2400dp")
     fun atNormalSizeTheRepeatChoicesStayOnOneLine() {
         monthlyEditor(1f)
-        (monthModes + endChoices).forEach { assertEquals(it, 1, textIn(it).lineCount) }
+        monthModes.forEach { assertEquals(it, 1, textIn(it).lineCount) }
+        compose.onNodeWithTag("repeat-row-ends").performScrollTo().performClick()
+        compose.waitForIdle()
+        endChoices.forEach { assertEquals(it, 1, textIn(it).lineCount) }
     }
 
     @Test

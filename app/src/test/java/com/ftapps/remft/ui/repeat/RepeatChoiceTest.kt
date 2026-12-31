@@ -5,7 +5,6 @@ import com.ftapps.remft.domain.alarm.AlarmTask
 import com.ftapps.remft.domain.repeat.Edit
 import com.ftapps.remft.domain.repeat.RepeatEditor
 import com.ftapps.remft.domain.repeat.RepeatFreq
-import com.ftapps.remft.domain.repeat.RepeatPreset
 import com.ftapps.remft.domain.repeat.RepeatRule
 import com.ftapps.remft.domain.repeat.RepeatSeason
 import com.ftapps.remft.domain.repeat.SeriesRecord
@@ -134,37 +133,5 @@ class RepeatChoiceTest {
             now = Instant.parse("2026-11-20T04:30:00Z"),
         )
         assertEquals(RepeatTiming(LocalDate.of(2026, 11, 21), eleven, 45, true), RepeatTiming.of(record))
-    }
-
-    @Test
-    fun theIntervalFieldAndTheShortcutsAgree() {
-        val monthly = RepeatEditor.open(LocalDate.of(2026, 11, 21))
-        val quarterly = monthly.withShownInterval(3)
-        assertEquals(RepeatPreset.Quarterly, quarterly.activePreset)
-        assertEquals(3, quarterly.shownInterval)
-        assertEquals(listOf(2, 5, 8, 11), quarterly.rule.byMonth)
-        assertEquals(6, monthly.tapShortcut(RepeatPreset.HalfYearly).shownInterval)
-        val everyOther = quarterly.withShownInterval(2)
-        assertEquals(RepeatRule(RepeatFreq.Monthly, interval = 2, byMonthDay = listOf(21)), everyOther.rule)
-        assertEquals(3, monthly.tapFreq(RepeatFreq.Daily).withShownInterval(3).rule.interval)
-    }
-
-    @Test
-    fun tappingAShortcutAgainGoesBackAndTappingTheSameFrequencyKeepsTheDays() {
-        val monthly = RepeatEditor.open(LocalDate.of(2026, 11, 21))
-        val weekdays = monthly.tapShortcut(RepeatPreset.Weekdays)
-        assertEquals(RepeatPreset.Weekdays, weekdays.activePreset)
-        assertEquals(setOf("SA"), weekdays.tapShortcut(RepeatPreset.Weekdays).weekdays)
-        assertEquals(setOf("SA"), weekdays.tapFreq(RepeatFreq.Weekly).weekdays)
-        val own = monthly.tapFreq(RepeatFreq.Weekly).tapWeekday("MO").withShownInterval(2)
-        assertEquals(own, own.tapFreq(RepeatFreq.Weekly))
-    }
-
-    @Test
-    fun aWeeklyRuleWithoutDaysShowsTheDayItFallsOn() {
-        val editor = RepeatEditor.open(LocalDate.of(2026, 11, 21), RepeatRule(RepeatFreq.Weekly))
-        assertEquals(setOf("SA"), editor.shownWeekdays)
-        assertEquals(setOf("SA", "MO"), editor.tapWeekday("MO").weekdays)
-        assertEquals(setOf("SA"), editor.tapWeekday("SA").weekdays)
     }
 }
