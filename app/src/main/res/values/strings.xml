@@ -967,7 +967,6 @@
     <string name="sharesave_savedPictures">Saved to Pictures/RemFT</string>
     <string name="sharesave_savedMovies">Saved to Movies/RemFT</string>
     <string name="sharesave_savedDownloads">Saved to Download/RemFT</string>
-    <string name="sharesave_savedChosen">Saved a copy to the chosen folder</string>
     <string name="sharesave_saveFailed">Could not save a copy to this phone</string>
     <string name="sharesave_couldNotShare">Could not share this file</string>
     <string name="sharein_title">Save to RemFT</string>
@@ -1071,13 +1070,13 @@
     <string name="voice_micNotNeeded">Not needed: the Google app isn’t used for voice typing here.</string>
     <string name="voice_languageOk">{language} works with voice typing.</string>
     <string name="voice_languageMissing">{language} isn’t offered by voice typing. Choose another language.</string>
-    <string name="voice_languageUnknown">This phone can’t report which languages voice typing knows (Android 13 and later can). Use Test voice input to try {language}.</string>
+    <string name="voice_languageUnknown">This phone can’t report which languages voice typing knows. Use Test voice input to try {language}.</string>
     <string name="voice_offlineOk">Installed for {language}. Voice typing works without the internet.</string>
     <string name="voice_offlinePending">Download pending for {language}.</string>
     <string name="voice_offlineMissing">Not installed for {language}. Without it, voice typing needs the internet.</string>
     <string name="voice_offlineUnavailable">No offline pack is offered for {language}. Voice typing needs the internet.</string>
     <string name="voice_offlineNoOnDevice">This phone has no offline speech recognition. Voice typing needs the internet.</string>
-    <string name="voice_offlineUnknown">This phone can’t report offline packs (Android 13 and later can). Check them in the voice typing settings.</string>
+    <string name="voice_offlineUnknown">This phone can’t report offline packs. Check them in the voice typing settings.</string>
     <string name="voice_offlineUnknownNoSettings">This phone can’t report offline packs. In the Google app, open Settings › Voice › Offline speech recognition.</string>
     <string name="voice_internetOk">Connected.</string>
     <string name="voice_internetNotNeeded">Not needed: the offline pack is installed.</string>

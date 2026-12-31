@@ -69,7 +69,6 @@ import com.ftapps.remft.ui.theme.MonoStyle
 import com.ftapps.remft.ui.theme.RemftTheme
 import com.ftapps.remft.ui.theme.RemftThemeExtras
 import com.ftapps.remft.ui.theme.Space
-import com.ftapps.remft.ui.theme.dynamicColorAvailable
 import androidx.compose.ui.semantics.Role
 
 @Composable
@@ -160,22 +159,20 @@ fun SettingsGeneralScreen(onBack: () -> Unit, onReplayTour: (() -> Unit)? = null
                         "settings-note-source-styling",
                         onClick = { sheet = GeneralSheet.Styling },
                     )
-                    if (dynamicColorAvailable()) {
-                        SettingsRow(
-                            Icons.Outlined.Palette,
-                            stringResource(R.string.settings_dynamicColor_title),
-                            stringResource(R.string.settings_dynamicColor_sub),
-                            "settings-dynamic-color",
-                            trailing = {
-                                SettingsSwitch(
-                                    checked = dynamicColor,
-                                    onCheckedChange = viewModel::setDynamicColor,
-                                    modifier = Modifier.testTag("settings-dynamic-color-switch"),
-                                )
-                            },
-                            onClick = { viewModel.setDynamicColor(!dynamicColor) },
-                        )
-                    }
+                    SettingsRow(
+                        Icons.Outlined.Palette,
+                        stringResource(R.string.settings_dynamicColor_title),
+                        stringResource(R.string.settings_dynamicColor_sub),
+                        "settings-dynamic-color",
+                        trailing = {
+                            SettingsSwitch(
+                                checked = dynamicColor,
+                                onCheckedChange = viewModel::setDynamicColor,
+                                modifier = Modifier.testTag("settings-dynamic-color-switch"),
+                            )
+                        },
+                        onClick = { viewModel.setDynamicColor(!dynamicColor) },
+                    )
                 }
             }
             item { SettingsSectionHeader(stringResource(R.string.setx_sectionHelp)) }

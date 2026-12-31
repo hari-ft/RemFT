@@ -26,7 +26,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
 
@@ -215,24 +214,8 @@ class FileExportTest {
     }
 
     @Test
-    fun newerPhonesUseTheMediaStoreSaver() {
+    fun savingUsesTheMediaStoreWhenNoOtherSaverIsGiven() {
         assertTrue(FileExport.saverFor(files().environment, context) is MediaStoreSaver)
-    }
-
-    @Test
-    @Config(sdk = [28])
-    fun olderPhonesAskWhereToSaveInsteadOfNeedingAStoragePermission() {
-        assertNull(FileExport.saverFor(files().environment, context))
-        val intent = CreateDocumentFor.createIntent(context, SaveRequest("Holiday.jpg", "image/jpeg"))
-        assertEquals(Intent.ACTION_CREATE_DOCUMENT, intent.action)
-        assertEquals("image/jpeg", intent.type)
-        assertEquals("Holiday.jpg", intent.getStringExtra(Intent.EXTRA_TITLE))
-        assertTrue(intent.hasCategory(Intent.CATEGORY_OPENABLE))
-        val chosen = File.createTempFile("chosen", ".jpg")
-        CreateDocumentFor.copy(context.contentResolver, Uri.fromFile(chosen), source("copied"))
-        assertEquals("copied", chosen.readText())
-        assertNull(CreateDocumentFor.parseResult(android.app.Activity.RESULT_CANCELED, Intent().setData(Uri.fromFile(chosen))))
-        assertEquals(Uri.fromFile(chosen), CreateDocumentFor.parseResult(android.app.Activity.RESULT_OK, Intent().setData(Uri.fromFile(chosen))))
     }
 
     @Test

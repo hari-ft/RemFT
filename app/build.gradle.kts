@@ -10,8 +10,8 @@ plugins {
 }
 
 val appMajor = 1
-val appMinor = 2
-val appBugfix = 9
+val appMinor = 3
+val appBugfix = 1
 require(appMajor in 1..99 && appMinor in 1..9 && appBugfix in 1..9) {
     "Version out of range: major 1-99, minor 1-9, bugfix 1-9"
 }
@@ -27,7 +27,7 @@ android {
 
     defaultConfig {
         applicationId = "com.ftapps.remft"
-        minSdk = 24
+        minSdk = 33
         targetSdk = 37
         versionCode = appMajor * 100 + appMinor * 10 + appBugfix
         versionName = "$appMajor.$appMinor.$appBugfix"
@@ -76,7 +76,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-        isCoreLibraryDesugaringEnabled = true
     }
 
     buildFeatures {
@@ -153,7 +152,6 @@ tasks.matching { it.name == "assembleRelease" }.configureEach {
 
 dependencies {
     implementation(project(":domain"))
-    coreLibraryDesugaring(libs.desugar.jdk.libs)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.core.ktx)

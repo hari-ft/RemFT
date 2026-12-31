@@ -42,7 +42,7 @@ class FileShareSaveUiTest {
     private var failSave = false
     private var showing by mutableStateOf(true)
 
-    private fun env(saver: DeviceSaver?) = FilesEnvironment(
+    private fun env(saver: DeviceSaver) = FilesEnvironment(
         attachments = rig.attachments,
         files = rig.files,
         bin = rig.bin,
@@ -183,29 +183,6 @@ class FileShareSaveUiTest {
         waitFor { exists("viewer-title") && compose.onAllNodesWithText("Sunset.png").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("viewer-save").performClick()
         waitFor { ShadowToast.getTextOfLatestToast() == "Saved to Pictures/RemFT" }
-        assertTrue(messages.isEmpty())
-    }
-
-    @Test
-    @Config(sdk = [28])
-    fun onOlderPhonesSavingAsksWhereToPutTheCopyWithItsName() {
-        val id = rig.add("Beach.png", mime = "image/png")
-        val row = runBlocking { rig.files.file(id)!! }
-        val state = FileUiState().apply { dialog = FileDialog.Actions(row) }
-        compose.setContent {
-            RemftTheme { if (showing) FileDialogsHost(state, env(null), emptyList()) { messages += it } }
-        }
-        waitFor { exists("file-actions") }
-        compose.onNodeWithTag("file-action-save").performClick()
-        val app = ApplicationProvider.getApplicationContext<Application>()
-        var started: Intent? = null
-        waitFor {
-            started = started ?: shadowOf(app).nextStartedActivity
-            started != null
-        }
-        assertEquals(Intent.ACTION_CREATE_DOCUMENT, started!!.action)
-        assertEquals("image/png", started!!.type)
-        assertEquals("Beach.png", started!!.getStringExtra(Intent.EXTRA_TITLE))
         assertTrue(messages.isEmpty())
     }
 

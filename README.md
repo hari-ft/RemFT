@@ -1,6 +1,6 @@
 # RemFT (native Android)
 
-Native Android task, reminder and notes app (Kotlin, Jetpack Compose, Hilt, Room).
+Native Android task, reminder and notes app (Kotlin, Jetpack Compose, Hilt, Room). It needs Android 13 (API 33) or later.
 
 The app has one identity: application ID `com.ftapps.remft`, label "RemFT". It starts empty on a fresh install; data comes back from a RemFT backup (format 1) or from a backup made by the old RemFT app (formats 2 and 3, database version 3), which restore converts.
 
@@ -35,7 +35,7 @@ The app has one identity: application ID `com.ftapps.remft`, label "RemFT". It s
 ### Look and feel (Lapis and Marigold)
 - **Tokens live in `ui/theme/`.** `Palette.kt` holds the light and dark colour schemes, the semantic colours (urgent, overdue, today, done, repeat, note, file, success, warning) and the four tonal levels; `Type.kt` the type scale; `Shapes.kt` the marked-corner shapes; `Motion.kt` the motion tokens; `Gradients.kt` the brand, today, urgent and alarm-ring gradients. Screens read them through `RemftTheme.colors`, `RemftTheme.tonal`, `RemftTheme.gradients`, `RemftTheme.motion` and `MarkedShapes`.
 - **Fonts are bundled** in `res/font`: Bricolage Grotesque (600, 700), Instrument Sans (400, 500, 600) and JetBrains Mono (400), static instances cut from the variable fonts in the google/fonts repository. All three are under the SIL Open Font Licence; the licence texts are in `app/src/main/assets/licenses/`.
-- **Wallpaper colours** (Material You) are off by default and only offered on Android 12 and later (Settings, General). The semantic colours and gradients stay on the brand palette either way. The choice is a device preference and is not backed up.
+- **Wallpaper colours** (Material You) are off by default (Settings, General). The semantic colours and gradients stay on the brand palette either way. The choice is a device preference and is not backed up.
 - **Icon:** the RemFT bell, a white bell with a lapis check mark and a marigold notification dot on a lapis gradient, drawn as vectors: an adaptive icon with a monochrome layer for themed icons, legacy PNGs, a 24 dp bell notification icon, and the same bell as the name-mark in the Home top bar.
 - **Back always goes through `goBack(entry)`** (`ui/shell/BackNavigation.kt`). It closes a screen only while that screen is still the open one and something lies below it, so two fast taps on Back cannot leave an empty page.
 
@@ -59,7 +59,7 @@ The app has one identity: application ID `com.ftapps.remft`, label "RemFT". It s
 ### Startup
 - **Order:** restore recovery, then the database open, then identity, then (in the background) files maintenance, series roll and the OneDrive triggers.
 - **Startup** finishes or rolls back an interrupted restore before the database opens. If recovery itself fails while a journal is still there, startup stops on the error screen instead of opening (or creating) a database. `DatabaseHolder` itself refuses to open while an unfinished restore journal (or a parked copy without a live one) is there (`DatabaseRecoveryPending`), background passes such as the alarm scheduler only run once startup is `Ready`, Retry closes the database before running startup again, and the attachment sweep deletes nothing when the database has no file rows but the files folder is not empty.
-- **Splash** shows the launcher bell on the lapis brand colour, and on Android 12 and later the bell swings like it is ringing (about 0.8 s) while the dot pops. The animation never holds the app back: the splash stays only while startup needs it, so on a fast start the swing is cut short. Older Android versions show the still bell. A cold start for a ringing alarm keeps the splash until the alarm screen is decided.
+- **Splash** shows the launcher bell on the lapis brand colour, and the bell swings like it is ringing (about 0.8 s) while the dot pops. The animation never holds the app back: the splash stays only while startup needs it, so on a fast start the swing is cut short. A cold start for a ringing alarm keeps the splash until the alarm screen is decided.
 
 ### Alarms
 - **Notification channels use importance HIGH** (Android treats max as high for channels).
@@ -95,7 +95,7 @@ The app has one identity: application ID `com.ftapps.remft`, label "RemFT". It s
 - **Math is shown as styled source**, not typeset: there is no native LaTeX renderer that meets the no-WebView rule without a heavy dependency.
 - **PDF export uses the system fonts** through `PdfDocument`; no fonts are bundled.
 - **Coil is pinned to 3.3.0** for thumbnails.
-- **Glass blur** comes from Haze: a RenderEffect blur on API 31+ and a translucent tint below.
+- **Glass blur** comes from Haze: a RenderEffect blur over the content behind the bar.
 - **Long notes are read in parts.** A database row larger than about 2 MB cannot be read in one go on Android, so lists leave out the full text, and texts over 500 KB are read piece by piece (`LongText`). A note can grow to 1.5 MB (UTF-8); after that the editor refuses more text and says so. Notes that are already larger still open, save and delete.
 - **Unsaved typing in an opened file is kept as a draft** in `noBackupFilesDir/external-drafts`, one JSON file per document, and comes back when the file is opened again, also after Android closed the app. The draft never writes to the file by itself, is outside every backup, and goes away on save, save as note, discard or reload.
 - **An opened file keeps its own line endings**, also when they are mixed; only lines you change get the file's usual ending.
