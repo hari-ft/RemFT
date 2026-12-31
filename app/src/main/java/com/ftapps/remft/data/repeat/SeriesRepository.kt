@@ -115,6 +115,13 @@ class SeriesRepository(
     suspend fun updateSchedule(seriesId: String, rule: RepeatRule, time: LocalTime?, remindMinutesBefore: Edit<Int?>?) =
         run(seriesId, binned = false) { engine().updateSchedule(it, seriesId, rule, time, remindMinutesBefore) }
 
+    suspend fun occurrenceInPlaceOf(seriesId: String, taskId: String, day: String?): String? {
+        val rows = load(database(), seriesId).state.tasks
+        if (rows.any { it.id == taskId }) return taskId
+        val open = rows.filter { it.status !in Finished }.sortedBy { it.occurrenceDate.orEmpty() }
+        return (open.firstOrNull { it.occurrenceDate.orEmpty() >= day.orEmpty() } ?: open.lastOrNull())?.id
+    }
+
     suspend fun stop(seriesId: String, fromDay: String? = null, keepTaskId: String? = null) =
         run(seriesId, binned = binEnabled()) { engine().stop(it, seriesId, fromDay, keepTaskId) }
 
@@ -317,6 +324,7 @@ class SeriesRepository(
     }
 
     private companion object {
+        val Finished = setOf("completed", "cancelled", "archived")
         const val ATTACHED_CHUNK = 200
     }
 }

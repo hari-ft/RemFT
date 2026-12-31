@@ -84,14 +84,15 @@ object TaskRepeatActions {
         return series.start(task.id, choice.rule, dueAt)
     }
 
-    suspend fun change(series: SeriesRepository, record: SeriesRecord, choice: RepeatChoice) {
-        val change = RepeatTiming.of(record).changeFrom(record.rule, choice) ?: return
+    suspend fun change(series: SeriesRepository, record: SeriesRecord, task: Task, choice: RepeatChoice): String? {
+        val change = RepeatTiming.of(record).changeFrom(record.rule, choice) ?: return task.id
         series.updateSchedule(record.id, change.rule, change.time, change.remindMinutesBefore)
+        return series.occurrenceInPlaceOf(record.id, task.id, task.occurrenceDate)
     }
 }
 
 @Composable
-fun TaskRepeatRow(task: Task, modifier: Modifier = Modifier) {
+fun TaskRepeatRow(task: Task, follow: (suspend () -> String?) -> Unit, modifier: Modifier = Modifier) {
     val env = LocalTasksEnvironment.current
     val series = env.series ?: return
     val repository = env.repository
@@ -144,16 +145,18 @@ fun TaskRepeatRow(task: Task, modifier: Modifier = Modifier) {
             },
             onSave = { choice ->
                 editing = false
-                scope.launch {
-                    runCatching {
-                        withContext(NonCancellable) {
-                            if (current == null) {
-                                TaskRepeatActions.start(repository, series, task, choice)
-                            } else {
-                                TaskRepeatActions.change(series, current, choice)
-                            }
-                        }
-                    }.onFailure(report)
+                if (current == null) {
+                    scope.launch {
+                        runCatching {
+                            withContext(NonCancellable) { TaskRepeatActions.start(repository, series, task, choice) }
+                        }.onFailure(report)
+                    }
+                } else {
+                    follow {
+                        runCatching {
+                            withContext(NonCancellable) { TaskRepeatActions.change(series, current, task, choice) }
+                        }.onFailure(report).getOrDefault(task.id)
+                    }
                 }
             },
         )

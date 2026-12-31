@@ -546,6 +546,45 @@ class RepeatEditorTest {
     }
 
     @Test
+    fun whenTheNewRuleLeavesOutTheOpenDayThePageMovesToTheNextOne() {
+        val (_, seriesId) = startSeries()
+        val ids = occurrenceIds(seriesId)
+        show { TaskDetailScreen(taskId = ids[1], onBack = {}) }
+        waitFor { compose.onAllNodesWithTagCount("repeat-change") == 1 }
+        tap("repeat-change")
+        waitFor { compose.onAllNodesWithTagCount("repeat-weekday-SU") == 1 }
+        tap("repeat-weekday-SU")
+        tap("repeat-weekday-SA")
+        compose.onNodeWithTag("repeat-save").performClick()
+        waitFor { tasks.query("SELECT id FROM tasks WHERE id = '${ids[1]}'").isEmpty() }
+        waitFor { compose.onAllNodesWithTagCount("repeat-summary") == 1 }
+        compose.onNodeWithTag("repeat-summary", useUnmergedTree = true).assertTextEquals("Every week on Sunday · no end")
+        assertEquals(0, compose.onAllNodesWithTagCount("task-not-found"))
+        compose.onNodeWithTag("task-complete").performClick()
+        waitFor { tasks.query("SELECT id FROM tasks WHERE status = 'completed'").size == 1 }
+        assertEquals("2026-11-29", tasks.query("SELECT occurrence_date FROM tasks WHERE status = 'completed'").single()["occurrence_date"])
+    }
+
+    @Test
+    fun whenTheNewRuleLeavesNothingOpenThePageCloses() {
+        val (_, seriesId) = startSeries()
+        val ids = occurrenceIds(seriesId)
+        var back = false
+        show { TaskDetailScreen(taskId = ids[0], onBack = { back = true }) }
+        waitFor { compose.onAllNodesWithTagCount("repeat-change") == 1 }
+        tap("repeat-change")
+        waitFor { compose.onAllNodesWithTagCount("repeat-preset-yearly") == 1 }
+        tap("repeat-preset-yearly")
+        compose.onNodeWithTag("repeat-interval").performTextReplacement("9")
+        open("on")
+        tap("repeat-month-3")
+        tap("repeat-month-11")
+        compose.onNodeWithTag("repeat-save").performClick()
+        waitFor { back }
+        assertEquals(0, compose.onAllNodesWithTagCount("task-not-found"))
+    }
+
+    @Test
     fun aNewTaskCanRingEveryWinterMorning() {
         var closed = false
         show { TaskCreateSheet(onDismiss = { closed = true }) }

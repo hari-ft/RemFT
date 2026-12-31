@@ -59,6 +59,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -122,7 +123,22 @@ import java.time.LocalDateTime
 @Composable
 fun TaskDetailScreen(taskId: String, onBack: () -> Unit, bottomPadding: Dp = 0.dp) {
     val env = LocalTasksEnvironment.current
-    val vm: TaskDetailViewModel = viewModel(key = "task-$taskId") { TaskDetailViewModel(env, taskId) }
+    var shownId by rememberSaveable(taskId) { mutableStateOf(taskId) }
+    var following by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val follow: (suspend () -> String?) -> Unit = { change ->
+        scope.launch {
+            following = true
+            val next = change()
+            if (next == null) {
+                onBack()
+            } else {
+                shownId = next
+                following = false
+            }
+        }
+    }
+    val vm: TaskDetailViewModel = viewModel(key = "task-$shownId") { TaskDetailViewModel(env, shownId) }
     val load by vm.state.collectAsStateWithLifecycle()
     val deletedText = stringResource(R.string.task_deleted)
     val asker = rememberSeriesScopeAsker()
@@ -145,7 +161,7 @@ fun TaskDetailScreen(taskId: String, onBack: () -> Unit, bottomPadding: Dp = 0.d
         onBack = onBack,
         actions = {
             if (ready != null) {
-                if (files != null) TaskAttachAction(taskId, files)
+                if (files != null) TaskAttachAction(shownId, files)
                 val completed = ready.detail.task.isCompleted
                 RemftIconButton(label = stringResource(if (completed) R.string.task_reopen else R.string.task_complete), onClick = vm::toggleComplete, modifier = Modifier.testTag("task-complete")) {
                     Icon(
@@ -173,13 +189,17 @@ fun TaskDetailScreen(taskId: String, onBack: () -> Unit, bottomPadding: Dp = 0.d
         ) {
             when (val current = load) {
                 DetailLoad.Loading -> CircularProgressIndicator(Modifier.padding(Space.x8))
-                DetailLoad.NotFound -> EmptyState(
-                    Icons.Outlined.SearchOff,
-                    stringResource(R.string.state_taskNotFound),
-                    stringResource(R.string.state_notFoundBody),
-                    Modifier.testTag("task-not-found"),
-                )
-                is DetailLoad.Ready -> TaskDetailBody(current.detail, vm, asker)
+                DetailLoad.NotFound -> if (following) {
+                    CircularProgressIndicator(Modifier.padding(Space.x8))
+                } else {
+                    EmptyState(
+                        Icons.Outlined.SearchOff,
+                        stringResource(R.string.state_taskNotFound),
+                        stringResource(R.string.state_notFoundBody),
+                        Modifier.testTag("task-not-found"),
+                    )
+                }
+                is DetailLoad.Ready -> key(shownId) { TaskDetailBody(current.detail, vm, asker, follow) }
             }
         }
     }
@@ -221,7 +241,12 @@ fun oneLineTitle(text: String): String = text.replace(LineBreaks, " ")
 private val LineBreaks = Regex("[\r\n]+")
 
 @Composable
-private fun TaskDetailBody(detail: TaskDetail, vm: TaskDetailViewModel, asker: SeriesScopeAsker) {
+private fun TaskDetailBody(
+    detail: TaskDetail,
+    vm: TaskDetailViewModel,
+    asker: SeriesScopeAsker,
+    follow: (suspend () -> String?) -> Unit,
+) {
     val task = detail.task
     val scoped: (TaskPatch, Boolean) -> Unit = { patch, isDateEdit -> asker.ask(task, isDateEdit) { scope -> vm.apply(patch, scope) } }
     val env = LocalTasksEnvironment.current
@@ -354,7 +379,7 @@ private fun TaskDetailBody(detail: TaskDetail, vm: TaskDetailViewModel, asker: S
                 leadingInset = 16.dp,
             )
             SectionDivider()
-            TaskRepeatRow(task)
+            TaskRepeatRow(task, follow)
         }
         Spacer(Modifier.height(Space.x3))
         SectionCard(stringResource(R.string.task_checklist)) {
