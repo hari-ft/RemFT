@@ -11,7 +11,6 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.net.Uri
 import androidx.core.net.toUri
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
@@ -124,7 +123,6 @@ class AndroidAlarmGateway(
     override fun cancelShown(id: Int) = notificationManager.cancel(id)
 
     override fun pruneChannels(alarmSoundName: String?, reminderSoundName: String?): List<String> {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return emptyList()
         val keep = AlarmSounds.channelsToKeep(alarmSoundName, reminderSoundName)
         val existing = notificationManager.notificationChannels.map { it.id }
         val showing = runCatching {
@@ -206,7 +204,6 @@ class AndroidAlarmGateway(
 
         fun ensureChannel(context: Context, urgent: Boolean, soundName: String?): String {
             val id = AlarmSounds.channelIdFor(urgent, soundName)
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return id
             val manager = context.getSystemService(NotificationManager::class.java)
             if (manager.getNotificationChannel(id) != null) return id
             val channel = NotificationChannel(
@@ -265,7 +262,6 @@ object AlarmNotifications {
                 },
             )
         if (missed) builder.setSubText(context.getString(R.string.almed_missed_subtext))
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) legacySound(context, builder, insistent, if (missed) missedSound(notification) else notification.soundName)
         if (insistent && fullScreen) builder.setFullScreenIntent(AndroidAlarmGateway.fullScreenIntent(context, notification), true)
         for (button in buttonsOf(test, urgent, snoozeOrder)) {
             builder.addAction(0, labelOf(context, button), AndroidAlarmGateway.actionIntent(context, notification, button.actionId))
@@ -279,17 +275,6 @@ object AlarmNotifications {
 
     private fun buttonsOf(test: Boolean, urgent: Boolean, snoozeOrder: List<String>): List<NotificationButton> =
         if (test) listOf(NotificationButton(NotificationActions.ACKNOWLEDGE, ButtonLabel.ACKNOWLEDGE)) else NotificationActions.buttonsFor(urgent, snoozeOrder)
-
-    @Suppress("DEPRECATION")
-    private fun legacySound(context: Context, builder: NotificationCompat.Builder, alarm: Boolean, soundName: String?) {
-        val uri = AndroidAlarmGateway.soundUri(context, soundName)
-        if (uri == null) {
-            builder.setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
-        } else {
-            builder.setDefaults(NotificationCompat.DEFAULT_VIBRATE)
-            builder.setSound(uri, if (alarm) android.media.AudioManager.STREAM_ALARM else android.media.AudioManager.STREAM_NOTIFICATION)
-        }
-    }
 
     fun labelOf(context: Context, button: NotificationButton): String = when (button.label) {
         ButtonLabel.ACKNOWLEDGE -> context.getString(R.string.notif_action_acknowledge)

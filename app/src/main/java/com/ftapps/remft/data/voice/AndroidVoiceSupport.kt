@@ -6,14 +6,12 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.speech.RecognitionSupport
 import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import com.ftapps.remft.data.alarm.AppLogs
 import kotlinx.coroutines.CancellationException
@@ -57,11 +55,7 @@ class AndroidVoiceSupport(private val context: Context) : VoiceSupport {
 
     override fun phoneLanguage(): String = Locale.getDefault().toLanguageTag()
 
-    override fun onDeviceAvailable(): Boolean? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrNull()
-    } else {
-        null
-    }
+    override fun onDeviceAvailable(): Boolean? = runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrNull()
 
     override fun internetAvailable(): Boolean = runCatching {
         val manager = ContextCompat.getSystemService(context, ConnectivityManager::class.java) ?: return@runCatching false
@@ -70,7 +64,6 @@ class AndroidVoiceSupport(private val context: Context) : VoiceSupport {
     }.getOrDefault(false)
 
     override suspend fun languageSupport(language: String): LanguageSupport? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
         return try {
             withContext(Dispatchers.Main) {
                 val online = query(language, onDevice = false)
@@ -94,7 +87,6 @@ class AndroidVoiceSupport(private val context: Context) : VoiceSupport {
         }
     }
 
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     private suspend fun query(language: String, onDevice: Boolean): LanguageSupport? {
         val recognizer = runCatching {
             if (onDevice) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else SpeechRecognizer.createSpeechRecognizer(context)
@@ -129,7 +121,6 @@ class AndroidVoiceSupport(private val context: Context) : VoiceSupport {
     }
 
     override fun requestDownload(language: String): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
         return runCatching {
             val recognizer = if (onDeviceAvailable() == true) {
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(context)

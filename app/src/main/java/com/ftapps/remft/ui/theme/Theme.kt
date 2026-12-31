@@ -1,6 +1,5 @@
 package com.ftapps.remft.ui.theme
 
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -17,8 +16,6 @@ val LocalSemanticColors = staticCompositionLocalOf { LightSemantic }
 val LocalTonalLevels = staticCompositionLocalOf { LightTonal }
 val LocalGradients = staticCompositionLocalOf { LightGradients }
 
-fun dynamicColorAvailable(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-
 @Composable
 fun RemftTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -27,7 +24,7 @@ fun RemftTheme(
 ) {
     val context = LocalContext.current
     val brand = if (darkTheme) DarkColors else LightColors
-    val scheme: ColorScheme = if (dynamicColor && dynamicColorAvailable()) {
+    val scheme: ColorScheme = if (dynamicColor) {
         remember(context, darkTheme) {
             val system = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             system.copy(background = system.surfaceContainerLowest, surface = system.surfaceContainerLow)
@@ -37,7 +34,7 @@ fun RemftTheme(
     }
     val reduced = rememberReducedMotion()
     val motion = remember(reduced) { RemftMotion(reduced) }
-    val tonal = if (dynamicColor && dynamicColorAvailable()) {
+    val tonal = if (dynamicColor) {
         TonalLevels(scheme.background, scheme.surface, scheme.surfaceContainer, scheme.surfaceContainerHigh)
     } else if (darkTheme) {
         DarkTonal

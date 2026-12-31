@@ -22,7 +22,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.annotation.Config
 
 @RunWith(AndroidJUnit4::class)
 class DynamicColorSettingTest {
@@ -72,13 +71,5 @@ class DynamicColorSettingTest {
         compose.onNodeWithTag("settings-dynamic-color").performClick()
         waitFor { stored() == "false" }
         compose.onNodeWithTag("settings-dynamic-color-switch").assertIsOff()
-    }
-
-    @Test
-    @Config(sdk = [30])
-    fun rowIsHiddenBeforeAndroid12() {
-        show()
-        compose.waitForIdle()
-        compose.onNodeWithTag("settings-dynamic-color").assertDoesNotExist()
     }
 }

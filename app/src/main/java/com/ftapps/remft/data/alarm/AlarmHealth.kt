@@ -63,9 +63,7 @@ interface AlarmHealth {
 class AndroidAlarmHealth(private val context: Context) : AlarmHealth {
     override fun status(): PermissionStatus = PermissionStatus(
         notifications = runCatching { NotificationManagerCompat.from(context).areNotificationsEnabled() }.getOrDefault(true),
-        exactAlarms = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms() else true
-        }.getOrNull(),
+        exactAlarms = runCatching { context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms() }.getOrNull(),
         fullScreen = runCatching {
             if (Build.VERSION.SDK_INT >= 34) context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent() else true
         }.getOrNull(),
@@ -80,12 +78,8 @@ class AndroidAlarmHealth(private val context: Context) : AlarmHealth {
         val pkg = Uri.fromParts("package", context.packageName, null)
         val appInfo = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)
         val first: Intent? = when (kind) {
-            PermissionKind.NOTIFICATIONS -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-            } else {
-                null
-            }
-            PermissionKind.EXACT_ALARMS -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg) else null
+            PermissionKind.NOTIFICATIONS -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            PermissionKind.EXACT_ALARMS -> Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg)
             PermissionKind.FULL_SCREEN -> if (Build.VERSION.SDK_INT >= 34) Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkg) else null
             PermissionKind.BATTERY -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
             PermissionKind.BACKGROUND_DATA -> Intent(Settings.ACTION_IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS, pkg)

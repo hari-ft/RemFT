@@ -104,6 +104,15 @@ class MainActivityLaunchTest {
     }
 
     @Test
+    @Config(sdk = [33])
+    fun theAppReachesTheShellOnTheOldestSupportedAndroid() {
+        markTourSeen()
+        launch()
+        awaitShell()
+        compose.onNodeWithTag("screen-home").assertIsDisplayed()
+    }
+
+    @Test
     fun ctrlKOpensSearchOnceTheShellIsUp() {
         markTourSeen()
         launch()
