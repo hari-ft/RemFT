@@ -4,6 +4,7 @@ import com.ftapps.remft.domain.alarm.AlarmSelection
 import com.ftapps.remft.domain.alarm.AlarmTask
 import com.ftapps.remft.domain.repeat.Edit
 import com.ftapps.remft.domain.repeat.RepeatEditor
+import com.ftapps.remft.domain.repeat.RepeatEnd
 import com.ftapps.remft.domain.repeat.RepeatFreq
 import com.ftapps.remft.domain.repeat.RepeatRule
 import com.ftapps.remft.domain.repeat.RepeatSeason
@@ -88,14 +89,37 @@ class RepeatChoiceTest {
     @Test
     fun onlyWhatChangedReachesTheSeries() {
         val saved = timing(remind = 30, day = LocalDate.of(2026, 11, 21))
-        assertNull(saved.changeFrom(daily, RepeatChoice(daily, eleven, 30)))
+        val shown = ShownRepeat(daily)
+        assertNull(saved.changeFrom(shown, RepeatChoice(daily, eleven, 30)))
         assertEquals(
-            ScheduleChange(daily, LocalTime.of(18, 30), null),
-            saved.changeFrom(daily, RepeatChoice(daily, LocalTime.of(18, 30), 30)),
+            ScheduleChange(null, LocalTime.of(18, 30), null),
+            saved.changeFrom(shown, RepeatChoice(daily, LocalTime.of(18, 30), 30)),
         )
-        assertEquals(ScheduleChange(daily, null, Edit(0)), saved.changeFrom(daily, RepeatChoice(daily, eleven, 0)))
+        assertEquals(ScheduleChange(null, null, Edit(0)), saved.changeFrom(shown, RepeatChoice(daily, eleven, 0)))
         val everyOther = daily.copy(interval = 2)
-        assertEquals(ScheduleChange(everyOther, null, null), saved.changeFrom(daily, RepeatChoice(everyOther, eleven, 30)))
+        assertEquals(ScheduleChange(everyOther, null, null), saved.changeFrom(shown, RepeatChoice(everyOther, eleven, 30)))
+    }
+
+    @Test
+    fun aCountedRepeatShowsWhatIsLeftAndAFinishedOneStartsAgain() {
+        val saved = timing(remind = 30, day = LocalDate.of(2026, 11, 21))
+        val ten = daily.copy(end = RepeatEnd.Count(10))
+        val six = daily.copy(end = RepeatEnd.Count(6))
+        assertEquals(ShownRepeat(six), ShownRepeat.of(ten, 6))
+        assertNull(saved.changeFrom(ShownRepeat.of(ten, 6), RepeatChoice(six, eleven, 30)))
+        assertEquals(ScheduleChange(ten, null, null), saved.changeFrom(ShownRepeat.of(ten, 6), RepeatChoice(ten, eleven, 30)))
+        assertEquals(ScheduleChange(ten, null, null), saved.changeFrom(ShownRepeat.of(ten, 0), RepeatChoice(ten, eleven, 30)))
+        assertEquals(ShownRepeat(daily), ShownRepeat.of(daily, null))
+    }
+
+    @Test
+    fun anOverdueTaskGivenTenTimesStartsToday() {
+        val overdue = timing(day = LocalDate.of(2026, 11, 2))
+        val ten = daily.copy(end = RepeatEnd.Count(10))
+        assertEquals(LocalDateTime.of(2026, 11, 20, 11, 0), overdue.countedStart(ten, eleven, now))
+        assertEquals(LocalDateTime.of(2026, 11, 2, 11, 0), overdue.countedStart(daily, eleven, now))
+        val coming = timing(day = LocalDate.of(2026, 11, 25))
+        assertEquals(LocalDateTime.of(2026, 11, 25, 11, 0), coming.countedStart(ten, eleven, now))
     }
 
     @Test
@@ -103,10 +127,10 @@ class RepeatChoiceTest {
         val saved = timing(day = LocalDate.of(2026, 11, 21))
         val rule = RepeatRule(RepeatFreq.Monthly, interval = 3, byMonthDay = listOf(21))
         val opened = RepeatEditor.open(LocalDate.of(2026, 11, 21), rule).rule
-        assertNull(saved.changeFrom(rule, RepeatChoice(opened, eleven, 0)))
+        assertNull(saved.changeFrom(ShownRepeat(rule), RepeatChoice(opened, eleven, 0)))
         assertEquals(
-            ScheduleChange(rule, LocalTime.of(8, 0), null),
-            saved.changeFrom(rule, RepeatChoice(opened, LocalTime.of(8, 0), 0)),
+            ScheduleChange(null, LocalTime.of(8, 0), null),
+            saved.changeFrom(ShownRepeat(rule), RepeatChoice(opened, LocalTime.of(8, 0), 0)),
         )
     }
 

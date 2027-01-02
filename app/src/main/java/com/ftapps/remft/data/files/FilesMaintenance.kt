@@ -5,7 +5,11 @@ import com.ftapps.remft.data.bin.RecycleBin
 
 data class MaintenanceResult(val purged: Int, val sweep: SweepResult?)
 
-class FilesMaintenance(private val bin: RecycleBin, private val attachments: AttachmentStore) {
+class FilesMaintenance(
+    private val bin: RecycleBin,
+    private val attachments: AttachmentStore,
+    private val dropOldDrafts: suspend () -> Unit = {},
+) {
     suspend fun purgeExpired(): Int = runCatching { bin.purgeExpired() }
         .onSuccess { if (it > 0) AppLogs.info("bin.purged", mapOf("items" to it)) }
         .onFailure { AppLogs.warn("bin.purge_failed", it) }
@@ -24,6 +28,7 @@ class FilesMaintenance(private val bin: RecycleBin, private val attachments: Att
 
     suspend fun runAtStart(): MaintenanceResult {
         val purged = purgeExpired()
+        runCatching { dropOldDrafts() }.onFailure { AppLogs.warn("notes.old_drafts_failed", it) }
         return MaintenanceResult(purged, sweepOrphans())
     }
 }

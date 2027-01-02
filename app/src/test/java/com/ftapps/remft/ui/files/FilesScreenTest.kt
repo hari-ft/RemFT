@@ -12,6 +12,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.SaverScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -27,6 +29,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.ftapps.remft.domain.backup.mirror.MirrorPaths
@@ -481,6 +484,100 @@ class FilesScreenTest {
             assertEquals(open, FileUiState.Saver.restore(saved!!)!!.dialog)
         }
         assertNull(with(FileUiState.Saver) { SaverScope { true }.save(FileUiState()) })
+    }
+
+    private fun saved(state: FileUiState): Any? = with(FileUiState.Saver) { SaverScope { true }.save(state) }
+
+    @Test
+    fun theOpenImageIsSavedAsItIsShownNow() {
+        val state = FileUiState().apply { viewer = ViewerRequest(listOf("F1", "F2", "F3"), 0) }
+        state.viewerShows(ViewerRequest(listOf("F1", "F3"), 1))
+        assertEquals(ViewerRequest(listOf("F1", "F3"), 1), FileUiState.Saver.restore(saved(state)!!)!!.viewer)
+        state.viewer = null
+        state.viewerShows(ViewerRequest(listOf("F1", "F3"), 1))
+        assertNull(saved(state))
+    }
+
+    @Test
+    fun aVeryLongRowOfImagesIsSavedOnlyAroundTheOpenOne() {
+        val ids = (1..5_000).map { "F$it" }
+        listOf(0, 4_000, 4_999).forEach { index ->
+            val state = FileUiState().apply { viewer = ViewerRequest(ids, index) }
+            val restored = FileUiState.Saver.restore(saved(state)!!)!!.viewer!!
+            assertEquals(FileUiState.MOST_SAVED_IMAGES, restored.ids.size)
+            assertEquals(ids[index], restored.ids[restored.index])
+        }
+    }
+
+    private fun restorable(content: @Composable () -> Unit): StateRestorationTester {
+        val restorer = StateRestorationTester(compose)
+        restorer.setContent {
+            RemftTheme {
+                CompositionLocalProvider(LocalTasksEnvironment provides rig.tasks.environment, LocalFilesEnvironment provides rig.environment) {
+                    if (showing) content()
+                }
+            }
+        }
+        return restorer
+    }
+
+    private fun textOf(tag: String): String? = compose.onAllNodesWithTag(tag).fetchSemanticsNodes()
+        .firstOrNull()?.config?.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
+
+    private fun assertTheViewerSurvivesRotation(targetType: String, targetId: String, content: @Composable () -> Unit) {
+        val first = rig.add("one.png", targetType = targetType, targetId = targetId, mime = "image/png")
+        rig.add("two.png", targetType = targetType, targetId = targetId, mime = "image/png")
+        val restorer = restorable(content)
+        waitFor { textShown("one.png") && textShown("two.png") }
+        compose.onNodeWithText("one.png").performClick()
+        waitFor { textOf("viewer-title") == "one.png" }
+        val firstComesFirst = textOf("viewer-counter") == "1 / 2"
+        compose.onNodeWithTag("viewer-page-$first").performTouchInput { if (firstComesFirst) swipeLeft() else swipeRight() }
+        waitFor { textOf("viewer-title") == "two.png" }
+        val position = textOf("viewer-counter")
+
+        restorer.emulateSavedInstanceStateRestore()
+        waitFor { textOf("viewer-title") == "two.png" }
+        assertEquals(position, textOf("viewer-counter"))
+
+        compose.onNodeWithTag("viewer-close").performClick()
+        waitFor { !exists("image-viewer") }
+        restorer.emulateSavedInstanceStateRestore()
+        waitFor { textShown("one.png") }
+        assertFalse(exists("image-viewer"))
+    }
+
+    @Test
+    fun anOpenImageInFilesStaysOpenAfterRotation() =
+        assertTheViewerSurvivesRotation("workspace", rig.workspace) { FilesScreen(rig.environment, 0.dp, {}, {}, {}) }
+
+    @Test
+    fun anOpenImageOfATaskStaysOpenAfterRotation() {
+        val task = runBlocking { rig.tasks.repository.create(TaskDraft(title = "Trip")) }
+        assertTheViewerSurvivesRotation("task", task) { AttachmentsSection("task", task, {}) }
+    }
+
+    @Test
+    fun anOpenImageOfANoteStaysOpenAfterRotation() {
+        val note = runBlocking { rig.notes.create("Trip", "body") }
+        assertTheViewerSurvivesRotation("note", note) { NoteAttachmentsSheet(note, onDismiss = {}, onMessage = {}) }
+    }
+
+    @Test
+    fun searchTakesTheCursorWhenItOpensButNotAgainAfterRotation() {
+        val restorer = restorable { FilesScreen(rig.environment, 0.dp, {}, {}, {}) }
+        waitFor { exists("files-search-open") }
+        compose.onNodeWithTag("files-search-open").performClick()
+        waitFor { exists("files-search") }
+        compose.onNodeWithTag("files-search").assertIsFocused()
+        restorer.emulateSavedInstanceStateRestore()
+        waitFor { exists("files-search") }
+        compose.onNodeWithTag("files-search").assertIsNotFocused()
+        compose.onNodeWithTag("files-search-close").performClick()
+        waitFor { exists("files-search-open") }
+        compose.onNodeWithTag("files-search-open").performClick()
+        waitFor { exists("files-search") }
+        compose.onNodeWithTag("files-search").assertIsFocused()
     }
 
     private fun showActionsFor(name: String) {

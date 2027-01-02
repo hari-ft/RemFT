@@ -82,7 +82,7 @@ class RepeatDraft(
     }
 
     fun changeRemind(state: TaskSheetState, value: LocalDateTime?) {
-        state.changeRemind(value)
+        state.changeRemindByHand(value)
         if (rule == null) return
         remindFromRepeat = false
         remindMinutesBefore = offset(state)

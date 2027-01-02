@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeoutOrNull
@@ -29,6 +30,7 @@ class DatabaseHolder(private val context: Context, private val fileOverride: Fil
 
     @Volatile
     private var restoring = false
+    private var replaced = false
     private val openWork = CopyOnWriteArrayList<suspend () -> Unit>()
 
     @Volatile
@@ -55,6 +57,19 @@ class DatabaseHolder(private val context: Context, private val fileOverride: Fil
     fun dbOf(expected: Int): RemftDatabase = synchronized(this) {
         if (expected != generation) throw DatabaseReplaced()
         db
+    }
+
+    suspend fun dbAfterRestore(expected: Int): RemftDatabase {
+        while (true) {
+            try {
+                return dbOf(expected)
+            } catch (e: DatabaseRestoring) {
+                waitForReplacement(e)
+            } catch (e: DatabaseRecoveryPending) {
+                waitForReplacement(e)
+            }
+            current.first { it != null }
+        }
     }
 
     fun generationOf(database: RemftDatabase): Int? = synchronized(this) { generation.takeIf { current.value === database } }
@@ -115,12 +130,18 @@ class DatabaseHolder(private val context: Context, private val fileOverride: Fil
 
     fun detachForRestore(): RemftDatabase? = synchronized(this) {
         restoring = true
-        generation++
+        replaced = true
         current.value.also { current.value = null }
+    }
+
+    fun keepAfterFailedRestore() {
+        synchronized(this) { replaced = false }
     }
 
     fun reopenAfterRestore() {
         synchronized(this) {
+            if (replaced) generation++
+            replaced = false
             restoring = false
         }
     }

@@ -38,19 +38,16 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -64,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -81,8 +79,10 @@ import com.ftapps.remft.domain.alarm.SnoozePresets
 import com.ftapps.remft.domain.settings.DateFormatId
 import com.ftapps.remft.domain.text.fill
 import com.ftapps.remft.domain.time.DateFormats
+import com.ftapps.remft.ui.components.RemftDatePicker
 import com.ftapps.remft.ui.components.RemftSnackbar
 import com.ftapps.remft.ui.components.RemftTimePickerDialog
+import com.ftapps.remft.ui.tasks.rememberDayPickerState
 import com.ftapps.remft.ui.theme.MarkedShapes
 import com.ftapps.remft.ui.theme.MotionSpeed
 import com.ftapps.remft.ui.theme.RemftTheme
@@ -126,19 +126,22 @@ fun relativePast(at: Instant, now: Instant, justNow: String, minutes: String, ho
         elapsed.toMinutes() < 1 -> justNow
         elapsed.toHours() < 1 -> minutes.fill("n" to elapsed.toMinutes())
         elapsed.toDays() < 1 -> hours.fill("n" to elapsed.toHours())
-        else -> days.fill("n" to elapsed.toDays())
+        else -> days
     }
 }
 
 @Composable
-fun relativePastText(at: Instant, now: Instant): String = relativePast(
-    at,
-    now,
-    stringResource(R.string.time_ago_justNow),
-    stringResource(R.string.time_ago_minutes),
-    stringResource(R.string.time_ago_hours),
-    stringResource(R.string.time_ago_days),
-)
+fun relativePastText(at: Instant, now: Instant): String {
+    val days = Duration.between(at, now).toDays().toInt().coerceAtLeast(0)
+    return relativePast(
+        at,
+        now,
+        stringResource(R.string.time_ago_justNow),
+        stringResource(R.string.time_ago_minutes),
+        stringResource(R.string.time_ago_hours),
+        pluralStringResource(R.plurals.time_ago_days, days, days),
+    )
+}
 
 @Composable
 fun AlarmRingScreen(
@@ -269,7 +272,7 @@ fun AlarmRingScreen(
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).safeDrawingPadding()) { RemftSnackbar(it) }
     }
     if (pickingDate) {
-        CustomSnoozeDate(now, zone, onDismiss = { pickingDate = false }) { date ->
+        CustomSnoozeDate(now, zone, dateFormat, onDismiss = { pickingDate = false }) { date ->
             pickingDate = false
             pickedDate = date
         }
@@ -519,20 +522,12 @@ private fun Notice(text: String, tag: String, icon: ImageVector, bold: Boolean =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CustomSnoozeDate(now: Instant, zone: ZoneId, onDismiss: () -> Unit, onPicked: (LocalDate) -> Unit) {
-    val first = SnoozePresets.customFirstDate(now, zone)
-    val last = SnoozePresets.customLastDate(now, zone)
-    val suggested = SnoozePresets.customSuggestion(now).atZone(zone).toLocalDate()
-    val state = rememberDatePickerState(
-        initialSelectedDateMillis = suggested.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
-        selectableDates = object : SelectableDates {
-            override fun isSelectableDate(utcTimeMillis: Long): Boolean {
-                val day = Instant.ofEpochMilli(utcTimeMillis).atZone(ZoneOffset.UTC).toLocalDate()
-                return !day.isBefore(first) && !day.isAfter(last)
-            }
-
-            override fun isSelectableYear(year: Int): Boolean = year in first.year..last.year
-        },
+private fun CustomSnoozeDate(now: Instant, zone: ZoneId, format: DateFormatId, onDismiss: () -> Unit, onPicked: (LocalDate) -> Unit) {
+    val state = rememberDayPickerState(
+        initial = SnoozePresets.customSuggestion(now).atZone(zone).toLocalDate(),
+        first = SnoozePresets.customFirstDate(now, zone),
+        last = SnoozePresets.customLastDate(now, zone),
+        format = format,
     )
     val pickerColors = DatePickerDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     DatePickerDialog(
@@ -546,7 +541,7 @@ private fun CustomSnoozeDate(now: Instant, zone: ZoneId, onDismiss: () -> Unit, 
             }
         },
         dismissButton = { SnoozeDialogButton(stringResource(R.string.common_cancel), null, onDismiss) },
-    ) { DatePicker(state = state, colors = pickerColors) }
+    ) { RemftDatePicker(state = state, format = format, colors = pickerColors) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

@@ -54,6 +54,9 @@ class QuickAddRepeatStrings(private val resources: Resources) : RepeatStrings {
             RepeatString.EndNeverSentence -> R.string.repeat_end_neverSentence
             RepeatString.EndUntilSentence -> R.string.repeat_end_untilSentence
             RepeatString.EndCountSentence -> R.string.repeat_end_countSentence
+            RepeatString.EndOnceSentence -> R.string.repeat_end_onceSentence
+            RepeatString.EndLeftSentence -> R.string.repeat_end_leftSentence
+            RepeatString.EndOneLeftSentence -> R.string.repeat_end_oneLeftSentence
             RepeatString.AfterDaily -> R.string.repeat_after_daily
             RepeatString.AfterDailyN -> R.string.repeat_after_dailyN
             RepeatString.AfterWeekly -> R.string.repeat_after_weekly

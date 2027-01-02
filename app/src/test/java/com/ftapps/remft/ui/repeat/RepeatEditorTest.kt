@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -582,6 +583,52 @@ class RepeatEditorTest {
         compose.onNodeWithTag("repeat-save").performClick()
         waitFor { back }
         assertEquals(0, compose.onAllNodesWithTagCount("task-not-found"))
+    }
+
+    @Test
+    fun anOldRepeatGivenTenTimesCountsTenDaysFromToday() {
+        val start = Instant.parse("2026-09-01T04:30:00Z")
+        val (id, seriesId) = runBlocking {
+            val id = tasks.repository.create(TaskDraft(title = "Water the plants", dueAt = start))
+            id to tasks.series.start(id, RepeatRule(RepeatFreq.Daily), start)!!
+        }
+        val open = tasks.query("SELECT id FROM tasks WHERE occurrence_date = '2026-11-25'").single()["id"]!!
+        show { TaskDetailScreen(taskId = open, onBack = {}) }
+        waitFor { compose.onAllNodesWithTagCount("repeat-change") == 1 }
+        tap("repeat-change")
+        waitFor { compose.onAllNodesWithTagCount("repeat-row-ends") == 1 }
+        open("ends")
+        tap("repeat-end-count")
+        next("Next: ${day("2026-11-20")} · ${day("2026-11-21")} · ${day("2026-11-22")}")
+        compose.onNodeWithTag("repeat-count-hint").assertTextEquals("Counted from today. Each day counts once, however often it rings")
+        compose.onNodeWithTag("repeat-save").assertIsEnabled().performClick()
+        waitFor { tasks.query("SELECT id FROM tasks WHERE occurrence_date >= '2026-11-20'").size == 10 }
+        assertEquals("2026-11-29", tasks.query("SELECT max(occurrence_date) AS last FROM tasks WHERE series_id = '$seriesId'").single()["last"])
+        assertEquals(1, tasks.query("SELECT id FROM tasks WHERE id = '$id'").size)
+        waitFor { compose.onAllNodesWithTagCount("repeat-change") == 1 }
+        compose.onNodeWithTag("repeat-summary", useUnmergedTree = true).assertTextEquals("Every day · 10 times")
+    }
+
+    @Test
+    fun aCountedRepeatShowsAndKeepsItsDaysLeft() {
+        val start = Instant.parse("2026-11-16T04:30:00Z")
+        runBlocking {
+            val id = tasks.repository.create(TaskDraft(title = "Stretch", dueAt = start))
+            tasks.series.start(id, RepeatRule(RepeatFreq.Daily, end = RepeatEnd.Count(10)), start)!!
+        }
+        val open = tasks.query("SELECT id FROM tasks WHERE occurrence_date = '2026-11-22'").single()["id"]!!
+        val rule = tasks.query("SELECT rule_json FROM task_series").single()["rule_json"]
+        show { TaskDetailScreen(taskId = open, onBack = {}) }
+        waitFor { compose.onAllNodes(hasText("Every day · 6 times left"), useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+        tap("repeat-change")
+        waitFor { compose.onAllNodesWithTagCount("repeat-row-ends") == 1 }
+        value("ends", "After 6 times")
+        open("time")
+        tap("repeat-ring-before")
+        compose.onNodeWithTag("repeat-save").performClick()
+        waitFor { tasks.query("SELECT id FROM tasks WHERE remind_at IS NOT NULL").size == 6 }
+        assertEquals(rule, tasks.query("SELECT rule_json FROM task_series").single()["rule_json"])
+        assertEquals("2026-11-25", tasks.query("SELECT max(occurrence_date) AS last FROM tasks").single()["last"])
     }
 
     @Test

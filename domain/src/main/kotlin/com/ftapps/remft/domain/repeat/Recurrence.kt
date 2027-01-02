@@ -105,6 +105,11 @@ object Recurrence {
         return evenMonths(anchorMonth, n)
     }
 
+    fun countStart(rule: RepeatRule, anchor: String, today: String): String {
+        if (rule.end !is RepeatEnd.Count || rule.isAfterCompletion || today <= anchor) return anchor
+        return expand(rule.copy(end = RepeatEnd.Never), anchor = anchor, from = today, max = 1).firstOrNull() ?: anchor
+    }
+
     fun plans(rule: RepeatRule, anchor: String, day: String): Boolean =
         day >= anchor && expand(rule.copy(end = RepeatEnd.Never), anchor = anchor, from = day, to = day, max = 1).isNotEmpty()
 

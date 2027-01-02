@@ -10,6 +10,7 @@ import com.ftapps.remft.data.files.FilesRepository
 import com.ftapps.remft.data.files.OneDriveNames
 import com.ftapps.remft.data.identity.LocalIdentityRepository
 import com.ftapps.remft.data.mirror.MirrorDownloads
+import com.ftapps.remft.data.notes.ExternalDocumentStore
 import com.ftapps.remft.data.onedrive.MirrorSyncNow
 import com.ftapps.remft.data.onedrive.OneDriveAuth
 import com.ftapps.remft.data.prefs.SettingsStore
@@ -84,7 +85,8 @@ object FilesModule {
 
     @Provides
     @Singleton
-    fun filesMaintenance(bin: RecycleBin, attachments: AttachmentStore): FilesMaintenance = FilesMaintenance(bin, attachments)
+    fun filesMaintenance(bin: RecycleBin, attachments: AttachmentStore, external: ExternalDocumentStore): FilesMaintenance =
+        FilesMaintenance(bin, attachments, dropOldDrafts = { external.dropOldDrafts() })
 
     @Provides
     @Singleton

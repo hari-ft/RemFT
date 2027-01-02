@@ -63,6 +63,7 @@ import com.ftapps.remft.data.alarm.AppLogs
 import com.ftapps.remft.data.db.entity.NoteEntity
 import com.ftapps.remft.data.notes.NotesRepository
 import com.ftapps.remft.domain.tasks.Task
+import com.ftapps.remft.domain.time.DateFormats
 import com.ftapps.remft.ui.components.RemftBottomSheet
 import com.ftapps.remft.ui.components.RemftTextButton
 import com.ftapps.remft.ui.files.FilesEnvironment
@@ -75,6 +76,8 @@ import com.ftapps.remft.ui.files.formatBytes
 import com.ftapps.remft.ui.files.kindIcon
 import com.ftapps.remft.ui.tasks.TaskCreateSheet
 import com.ftapps.remft.ui.tasks.TasksEnvironment
+import com.ftapps.remft.ui.tasks.rememberDateFormat
+import com.ftapps.remft.ui.tasks.toLocal
 import com.ftapps.remft.ui.theme.MarkedShapes
 import com.ftapps.remft.ui.theme.Space
 import kotlinx.coroutines.CancellationException
@@ -82,6 +85,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import java.time.Instant
 
 private enum class ShareStep { Overview, Folder, Task, Note }
 
@@ -92,8 +96,12 @@ class SharedTaskFiles : ViewModel() {
 object ShareDestinations {
     fun openTasks(tasks: TasksEnvironment): Flow<List<Task>> =
         combine(tasks.repository.watchHome(), tasks.repository.watchInbox(), tasks.repository.watchScheduled()) { home, inbox, scheduled ->
-            (home + inbox + scheduled).filter { it.completedAt == null }.distinctBy { it.id }.sortedBy { it.title.lowercase() }
+            (home + inbox + scheduled).filter { it.completedAt == null }.distinctBy { it.id }.sortedWith(pickOrder)
         }
+
+    private val pickOrder: Comparator<Task> = compareBy<Task> { it.title.lowercase() }.thenBy(nullsLast<Instant>()) { dayOf(it) }
+
+    fun dayOf(task: Task): Instant? = task.dueAt ?: task.remindAt
 
     fun matches(title: String, query: String): Boolean = query.isBlank() || title.contains(query.trim(), ignoreCase = true)
 
@@ -422,12 +430,19 @@ private fun TaskStep(tasks: TasksEnvironment, onPick: (String) -> Unit) {
     val all by remember(tasks) { ShareDestinations.openTasks(tasks) }.collectAsState(emptyList())
     var query by rememberSaveable { mutableStateOf("") }
     val shown = all.filter { ShareDestinations.matches(it.title, query) }
+    val format = rememberDateFormat()
+    val zone = tasks.repository.zone
     Heading(stringResource(R.string.sharein_pickTask))
     SearchField(query, "sharein-task-search") { query = it }
     LazyColumn(Modifier.heightIn(max = 420.dp)) {
         if (shown.isEmpty()) item { EmptyLine(stringResource(R.string.sharein_noTasks)) }
         items(shown, key = { it.id }) { task ->
-            PickRow(task.title, "sharein-task-${task.id}", leading = { KindTile(Icons.Outlined.TaskAlt) }) { onPick(task.id) }
+            PickRow(
+                task.title,
+                "sharein-task-${task.id}",
+                supporting = ShareDestinations.dayOf(task)?.let { DateFormats.dateTime(it.toLocal(zone), format) },
+                leading = { KindTile(Icons.Outlined.TaskAlt) },
+            ) { onPick(task.id) }
         }
     }
 }
@@ -472,11 +487,21 @@ private fun EmptyLine(text: String) {
 }
 
 @Composable
-private fun PickRow(label: String, tag: String, modifier: Modifier = Modifier, leading: @Composable () -> Unit, onClick: () -> Unit) {
+private fun PickRow(
+    label: String,
+    tag: String,
+    modifier: Modifier = Modifier,
+    supporting: String? = null,
+    leading: @Composable () -> Unit,
+    onClick: () -> Unit,
+) {
     ListItem(
         modifier = Modifier.testTag(tag).clickable(onClick = onClick).then(modifier),
         leadingContent = leading,
         headlineContent = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        supportingContent = supporting?.let {
+            { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("$tag-date")) }
+        },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
     )
 }

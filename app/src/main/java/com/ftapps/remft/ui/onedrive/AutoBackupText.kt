@@ -35,6 +35,8 @@ object AutoBackupText {
         OneDriveErrors.FULL -> R.string.autoBackup_error_ONEDRIVE_FULL
         OneDriveErrors.ERROR -> R.string.autoBackup_error_ONEDRIVE_ERROR
         OneDriveErrors.OFFLINE -> R.string.autoBackup_error_OFFLINE
+        OneDriveErrors.PHONE_FULL -> R.string.autoBackup_error_PHONE_FULL
+        OneDriveErrors.PHONE_WRITE -> R.string.autoBackup_error_PHONE_WRITE
         else -> R.string.autoBackup_error_UNKNOWN
     }
 
@@ -76,7 +78,7 @@ object AutoBackupText {
         val last = s.lastOk ?: return resources.getString(R.string.autoBackup_onNoneYet)
         val date = formatBackupDate(last, format)
         return if (s.unavailable > 0) {
-            resources.getString(R.string.autoBackup_lastOkIncomplete).fill("date" to date, "n" to s.unavailable)
+            resources.getQuantityString(R.plurals.autoBackup_lastOkIncomplete, s.unavailable, s.unavailable).fill("date" to date)
         } else {
             resources.getString(R.string.autoBackup_lastOk).fill("date" to date)
         }

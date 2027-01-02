@@ -14,6 +14,7 @@ import com.ftapps.remft.data.backup.RestoreDatabaseInUse
 import com.ftapps.remft.data.backup.RestoreStage
 import com.ftapps.remft.data.backup.StartupRestoreRecovery
 import com.ftapps.remft.data.onedrive.CloudBackups
+import com.ftapps.remft.data.onedrive.OneDriveErrors
 import com.ftapps.remft.data.onedrive.RestoreDownloads
 import com.ftapps.remft.domain.backup.FileOps
 import com.ftapps.remft.domain.backup.auto.StoredBackup
@@ -173,6 +174,7 @@ class BackupCoordinator @Inject constructor(
         setRestore(RestoreUiState.CloudDownloading(0, backup.size))
         scope.launch {
             val temp = RestoreDownloads.tempZip(context.cacheDir, Instant.now())
+            var problem = R.string.backup_oneDriveDownloadFailed
             try {
                 val ok = try {
                     cloud.download(backup, temp) { received ->
@@ -180,11 +182,12 @@ class BackupCoordinator @Inject constructor(
                     }
                 } catch (e: Exception) {
                     AndroidBackupLog.warn("backup.onedrive_download_failed", e)
+                    if (isPhoneFull(e)) problem = R.string.backup_error_no_space
                     false
                 }
                 if (!ok) {
                     setRestore(RestoreUiState.Idle)
-                    message(context.getString(R.string.backup_oneDriveDownloadFailed))
+                    message(context.getString(problem))
                     return@launch
                 }
                 AndroidBackupLog.info("backup.onedrive_downloaded", mapOf("bytes" to temp.length()))
@@ -262,16 +265,20 @@ class BackupCoordinator @Inject constructor(
         eventChannel.trySend(BackupEvent.Message(text))
     }
 
-    private fun errorText(error: Throwable): String {
-        if (error is BackupException) {
-            val id = backupErrorRes(error.code)
-            if (id != null) return context.getString(id)
-        }
-        if (error is BackgroundWorkBusy) return context.getString(R.string.backup_error_busy)
-        if (error is RestoreDatabaseInUse) return context.getString(R.string.dfx_restore_db_in_use)
-        return context.getString(R.string.error_unknown)
-    }
+    private fun errorText(error: Throwable): String = context.getString(backupFailureRes(error))
 }
+
+private fun isPhoneFull(error: Throwable): Boolean =
+    OneDriveErrors.codeOf(error, OneDriveErrors.UNKNOWN) == OneDriveErrors.PHONE_FULL
+
+@StringRes
+fun backupFailureRes(error: Throwable): Int =
+    (error as? BackupException)?.let { backupErrorRes(it.code) } ?: when {
+        error is BackgroundWorkBusy -> R.string.backup_error_busy
+        error is RestoreDatabaseInUse -> R.string.dfx_restore_db_in_use
+        isPhoneFull(error) -> R.string.backup_error_no_space
+        else -> R.string.error_unknown
+    }
 
 @StringRes
 fun backupErrorRes(code: String): Int? = when (code) {
@@ -285,10 +292,11 @@ fun backupErrorRes(code: String): Int? = when (code) {
 }
 
 fun doneMessage(context: Context, zip: BuiltBackup): String {
+    val missing = zip.unavailable.size
     val remote = zip.manifest.listedOnly.size
     return when {
-        zip.unavailable.isNotEmpty() -> context.getString(R.string.backup_doneSomeMissing).fill("n" to zip.unavailable.size)
-        remote > 0 -> context.getString(R.string.backup_doneNotAllHere).fill("n" to remote)
+        missing > 0 -> context.resources.getQuantityString(R.plurals.backup_doneSomeMissing, missing, missing)
+        remote > 0 -> context.resources.getQuantityString(R.plurals.backup_doneNotAllHere, remote, remote)
         else -> context.getString(R.string.backup_done)
     }
 }

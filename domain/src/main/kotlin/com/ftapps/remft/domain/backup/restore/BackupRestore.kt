@@ -44,6 +44,7 @@ object BackupRestore {
         filesDir: File,
         settle: RestoreSettle? = null,
         log: BackupLog = BackupLog.None,
+        onStep: ((String) -> Unit)? = null,
     ): RestoreRecovery {
         val paths = RestorePaths(dbFile, filesDir)
         FileOps.deleteFileIfExists(paths.journalTmp)
@@ -57,12 +58,12 @@ object BackupRestore {
                 result = RestoreRecovery.DiscardedStaging
             }
             RestorePhase.SwappingDb, RestorePhase.SwappingFiles -> {
-                rollBack(paths, journal)
+                rollBack(paths, journal, onStep)
                 result = RestoreRecovery.RolledBack
             }
             RestorePhase.Done -> {
-                val settled = settle(paths, journal, settle, log, null)
-                finish(paths, journal.keep, log, null)
+                val settled = settle(paths, journal, settle, log, onStep)
+                finish(paths, journal.keep, log, onStep)
                 result = RestoreRecovery.Finished
                 if (settle != null && !settled.settled) {
                     log.warn("backup.restore_recovered", fields = mapOf("phase" to journal.phase.wire, "result" to "unsettled"))
@@ -108,8 +109,10 @@ object BackupRestore {
         try {
             writeJournal(paths, journal)
             log.info("backup.restore_phase", mapOf("phase" to journal.phase.wire))
+            step("staging")
             discardStaged(paths)
             FileOps.move(backup.dbFile, paths.incoming)
+            step("db-staged")
             if (backup.filesDir.isDirectory) {
                 FileOps.move(backup.filesDir, paths.filesIncoming)
             } else {
@@ -123,8 +126,10 @@ object BackupRestore {
             log.info("backup.restore_phase", mapOf("phase" to journal.phase.wire))
             step("swapping-db")
             if (journal.hadDb) FileOps.rename(dbFile, paths.previous)
+            step("db-aside")
             for (sidecar in paths.sidecars) {
                 if (sidecar.isFile) FileOps.rename(sidecar, paths.parked(sidecar))
+                step("sidecar-aside")
             }
             step("db-parked")
             FileOps.rename(paths.incoming, dbFile)
@@ -135,20 +140,18 @@ object BackupRestore {
             journal = journal.at(RestorePhase.SwappingFiles)
             writeJournal(paths, journal)
             log.info("backup.restore_phase", mapOf("phase" to journal.phase.wire))
+            step("swapping-files")
             if (journal.hadFiles) FileOps.rename(filesDir, paths.filesPrevious)
             step("files-parked")
             FileOps.rename(paths.filesIncoming, filesDir)
             step("files-in")
 
-            journal = journal.at(RestorePhase.Done)
-            writeJournal(paths, journal)
-            log.info("backup.restore_phase", mapOf("phase" to journal.phase.wire))
-            step("done")
+            writeJournal(paths, journal.at(RestorePhase.Done))
         } catch (kill: SimulatedProcessKill) {
             throw kill
         } catch (e: Throwable) {
             try {
-                rollBack(paths, journal)
+                rollBack(paths, journal, null)
                 FileOps.deleteFileIfExists(paths.journal)
                 log.warn("backup.restore_rolled_back_now", e, mapOf("phase" to journal.phase.wire))
             } catch (rollbackError: Throwable) {
@@ -158,6 +161,9 @@ object BackupRestore {
             throw e
         }
 
+        journal = journal.at(RestorePhase.Done)
+        log.info("backup.restore_phase", mapOf("phase" to journal.phase.wire))
+        step("done")
         journal = settle(paths, journal, settle, log, step)
         try {
             finish(paths, journal.keep, log, step)
@@ -177,11 +183,11 @@ object BackupRestore {
     private fun recoverWithoutJournal(paths: RestorePaths, log: BackupLog): RestoreRecovery {
         var result = RestoreRecovery.Nothing
         if (paths.previous.isFile && !paths.dbFile.isFile) {
-            FileOps.rename(paths.previous, paths.dbFile)
             for (sidecar in paths.sidecars) {
                 val parked = paths.parked(sidecar)
                 if (parked.isFile && !sidecar.isFile) FileOps.rename(parked, sidecar)
             }
+            FileOps.rename(paths.previous, paths.dbFile)
             result = RestoreRecovery.RestoredWithoutJournal
         }
         if (paths.filesPrevious.isDirectory && !paths.filesDir.isDirectory) {
@@ -204,34 +210,45 @@ object BackupRestore {
     }
 
     private fun discardStaged(paths: RestorePaths) {
+        FileOps.deleteFileIfExists(paths.journalTmp)
         FileOps.deleteFileIfExists(paths.incoming)
+        FileOps.deleteFileIfExists(FileOps.partOf(paths.incoming))
         FileOps.deleteDirIfExists(paths.filesIncoming)
     }
 
-    private fun rollBack(paths: RestorePaths, journal: RestoreJournal) {
+    private fun rollBack(paths: RestorePaths, journal: RestoreJournal, step: ((String) -> Unit)?) {
         if (journal.phase == RestorePhase.SwappingFiles) {
             if (paths.filesPrevious.isDirectory) {
                 FileOps.deleteDirIfExists(paths.filesDir)
+                step?.invoke("rollback-files-cleared")
                 FileOps.rename(paths.filesPrevious, paths.filesDir)
             } else if (!journal.hadFiles && !paths.filesIncoming.isDirectory) {
                 FileOps.deleteDirIfExists(paths.filesDir)
             }
+            step?.invoke("rollback-files")
         }
 
-        if (paths.previous.isFile) {
+        if (restoredDbIsLive(paths, journal)) {
+            for (sidecar in paths.sidecars) {
+                FileOps.deleteFileIfExists(sidecar)
+                step?.invoke("rollback-sidecar-cleared")
+            }
             FileOps.deleteFileIfExists(paths.dbFile)
-            for (sidecar in paths.sidecars) FileOps.deleteFileIfExists(sidecar)
-            FileOps.rename(paths.previous, paths.dbFile)
-        } else if (!journal.hadDb && !paths.incoming.isFile) {
-            FileOps.deleteFileIfExists(paths.dbFile)
-            for (sidecar in paths.sidecars) FileOps.deleteFileIfExists(sidecar)
+            step?.invoke("rollback-db-cleared")
         }
+        if (paths.previous.isFile) FileOps.rename(paths.previous, paths.dbFile)
+        step?.invoke("rollback-db")
         for (sidecar in paths.sidecars) {
             val parked = paths.parked(sidecar)
-            if (parked.isFile && !sidecar.isFile) FileOps.rename(parked, sidecar)
+            if (parked.isFile) FileOps.rename(parked, sidecar)
+            step?.invoke("rollback-sidecar")
         }
         discardStaged(paths)
+        step?.invoke("rollback-staged")
     }
+
+    private fun restoredDbIsLive(paths: RestorePaths, journal: RestoreJournal): Boolean =
+        paths.dbFile.isFile && (paths.previous.isFile || (!journal.hadDb && !paths.incoming.isFile))
 
     private fun settle(
         paths: RestorePaths,
@@ -263,8 +280,12 @@ object BackupRestore {
         keepListed(paths, keep, log, step)
         FileOps.deleteFileIfExists(paths.previous)
         step?.invoke("cleaning")
-        for (sidecar in paths.sidecars) FileOps.deleteFileIfExists(paths.parked(sidecar))
+        for (sidecar in paths.sidecars) {
+            FileOps.deleteFileIfExists(paths.parked(sidecar))
+            step?.invoke("sidecar-cleaned")
+        }
         FileOps.deleteDirIfExists(paths.filesPrevious)
+        step?.invoke("files-cleaned")
         discardStaged(paths)
     }
 

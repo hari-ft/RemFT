@@ -118,7 +118,7 @@ class AutoBackupTurn(
             MirrorSyncOutcome.Failed(e.code)
         } catch (e: Exception) {
             log.warn(failureName, e)
-            MirrorSyncOutcome.Failed(OneDriveErrors.UNKNOWN)
+            MirrorSyncOutcome.Failed(OneDriveErrors.codeOf(e, OneDriveErrors.UNKNOWN))
         }
     }
 

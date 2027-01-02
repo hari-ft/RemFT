@@ -66,4 +66,9 @@
         <item quantity="one">After %d time</item>
         <item quantity="other">After %d times</item>
     </plurals>
+    <string name="repeat_end_onceSentence">1 time</string>
+    <string name="repeat_end_leftSentence">{count} times left</string>
+    <string name="repeat_end_oneLeftSentence">1 time left</string>
+    <string name="repeat_count_hint">Each day counts once, however often it rings</string>
+    <string name="repeat_count_hintToday">Counted from today. Each day counts once, however often it rings</string>
 </resources>

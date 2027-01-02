@@ -6,7 +6,9 @@ import android.app.NotificationManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.ftapps.remft.domain.tasks.TaskDraft
 import com.ftapps.remft.testing.TestAlarms
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -79,6 +81,21 @@ class MissedCatchUpTest {
         assertEquals(0, notification.flags and Notification.FLAG_INSISTENT)
         assertNull(notification.fullScreenIntent)
         assertEquals("Acknowledge", notification.actions.first().title.toString())
+    }
+
+    @Test
+    fun aReminderLostAMomentAgoIsReportedAsSoonAsItCountsAsMissed() = runBlocking {
+        t.env.scheduler.launchWorker(t.tasks.scope)
+        create("Water plants", urgent = false)
+        t.env.scheduler.pass()
+        phoneOff()
+        t.clock.advance(Duration.ofMinutes(12))
+        t.env.scheduler.pass()
+        assertTrue(shown().isEmpty())
+        t.clock.advance(Duration.ofSeconds(2))
+        withTimeout(10_000) { while (shown().isEmpty()) delay(50) }
+        assertEquals("Missed while the phone was off", shown().single().extras.getString(Notification.EXTRA_SUB_TEXT))
+        assertTrue(t.env.pending.read().isEmpty())
     }
 
     @Test

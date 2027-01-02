@@ -38,7 +38,7 @@ class UndoCenter(private val pending: PendingDeletes) {
         state.value?.let { previous -> if (previous.id != id) pending.commitNow(previous.id) }
         serial += 1
         val request = UndoRequest(id, message, serial)
-        pending.schedule(id, hide) {
+        pending.schedule(id, hide, onDropped = { state.compareAndSet(request, null) }) {
             state.compareAndSet(request, null)
             commit()
         }

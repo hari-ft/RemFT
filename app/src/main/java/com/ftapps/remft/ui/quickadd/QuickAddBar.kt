@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -103,10 +104,12 @@ private val IgnoredChipsSaver = Saver<Set<String>, ArrayList<String>>(save = { A
 fun QuickAddBar(
     hint: String,
     tag: String,
-    onSubmit: (raw: String, parsed: QuickParse) -> Unit,
+    onSubmit: (entry: QuickEntry, parsed: QuickParse) -> Unit,
     modifier: Modifier = Modifier,
     capture: Boolean = false,
     selectedDay: LocalDate? = null,
+    returned: QuickEntry? = null,
+    onReturnedTaken: () -> Unit = {},
 ) {
     val env = LocalTasksEnvironment.current
     val creator = remember(env) { QuickAddCreator(env.repository, env.series) }
@@ -120,10 +123,18 @@ fun QuickAddBar(
     val submit = submit@{
         val raw = text.trim()
         if (raw.isEmpty()) return@submit
+        val entry = QuickEntry(raw, ignored)
         val finalParse = creator.parse(raw, format, ignored, capture, selectedDay)
         text = ""
         ignored = emptySet()
-        onSubmit(raw, finalParse)
+        onSubmit(entry, finalParse)
+    }
+    LaunchedEffect(returned, text.isEmpty()) {
+        if (returned != null && text.isEmpty()) {
+            text = returned.raw
+            ignored = returned.ignored
+            onReturnedTaken()
+        }
     }
     Column(modifier.fillMaxWidth().padding(vertical = Space.x2).animateContentSize()) {
         QuickAddField(
@@ -308,32 +319,38 @@ private fun QuickAddChips(
     val priorityName = parsed.priority?.let { stringResource(priorityLabel(it)) }.orEmpty()
     val priorityChipTone = priorityTone(parsed.priority)
     val keepAsText = stringResource(R.string.task_quickParse_keepAsText)
-    FlowRow(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Space.x2),
-        verticalArrangement = Arrangement.spacedBy(Space.x1),
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
-        parsed.chips.forEach { chip ->
-            val (icon, label, tone) = when (chip.kind) {
-                QuickTokenKind.Due, QuickTokenKind.Time -> Triple(Icons.Outlined.Event, dueTemplate.fill("date" to dueText.orEmpty()), ChipTone.Today)
-                QuickTokenKind.Repeat -> Triple(
-                    Icons.Outlined.Repeat,
-                    if (hasDueChip || dueText == null) rule else repeatTemplate.fill("rule" to rule, "date" to dueText),
-                    ChipTone.Repeat,
+    Row(modifier.fillMaxWidth()) {
+        FlowRow(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(Space.x2),
+            verticalArrangement = Arrangement.spacedBy(Space.x1),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            parsed.chips.forEach { chip ->
+                val (icon, label, tone) = when (chip.kind) {
+                    QuickTokenKind.Due, QuickTokenKind.Time -> Triple(Icons.Outlined.Event, dueTemplate.fill("date" to dueText.orEmpty()), ChipTone.Today)
+                    QuickTokenKind.Repeat -> Triple(
+                        Icons.Outlined.Repeat,
+                        if (hasDueChip || dueText == null) rule else repeatTemplate.fill("rule" to rule, "date" to dueText),
+                        ChipTone.Repeat,
+                    )
+                    QuickTokenKind.Priority -> Triple(Icons.Outlined.Flag, priorityTemplate.fill("label" to priorityName), priorityChipTone)
+                }
+                QuickAddTokenChip(
+                    icon = icon,
+                    label = label,
+                    tone = tone,
+                    keepAsText = keepAsText,
+                    onClick = { onDismiss(chip) },
+                    modifier = Modifier.testTag("$tag-token-${chip.kind.id}"),
                 )
-                QuickTokenKind.Priority -> Triple(Icons.Outlined.Flag, priorityTemplate.fill("label" to priorityName), priorityChipTone)
             }
-            QuickAddTokenChip(
-                icon = icon,
-                label = label,
-                tone = tone,
-                keepAsText = keepAsText,
-                onClick = { onDismiss(chip) },
-                modifier = Modifier.testTag("$tag-token-${chip.kind.id}"),
-            )
         }
-        RemftIconButton(label = stringResource(R.string.task_quickParse_helpTooltip), onClick = onHelp, modifier = Modifier.testTag("$tag-help-inline")) {
+        RemftIconButton(
+            label = stringResource(R.string.task_quickParse_helpTooltip),
+            onClick = onHelp,
+            modifier = Modifier.size(Sizes.touchTarget).testTag("$tag-help-inline"),
+        ) {
             Icon(
                 Icons.AutoMirrored.Outlined.HelpOutline,
                 contentDescription = stringResource(R.string.task_quickParse_helpTooltip),

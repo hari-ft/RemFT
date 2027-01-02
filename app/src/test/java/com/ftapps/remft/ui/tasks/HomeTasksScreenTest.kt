@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -109,6 +110,19 @@ class HomeTasksScreenTest {
         waitFor { compose.onAllNodesWithTextCount("Water plants") == 1 }
         compose.onNodeWithTag("task-check-$id").performClick()
         waitFor { tasks.query("SELECT status FROM tasks").single()["status"] == "completed" }
+    }
+
+    @Test
+    fun uncheckingPutsBackTheStatusTheTaskHadBefore() {
+        val id = create(TaskDraft(title = "Water plants", status = "waiting"))
+        show()
+        waitFor { compose.onAllNodesWithTextCount("Water plants") == 1 }
+        compose.onNodeWithTag("task-check-$id").performClick()
+        waitFor { tasks.query("SELECT status FROM tasks").single()["status"] == "completed" }
+        waitFor { compose.onAllNodes(hasContentDescription("Reopen “Water plants”")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("task-check-$id").performClick()
+        waitFor { tasks.query("SELECT status FROM tasks").single()["status"] != "completed" }
+        assertEquals("waiting", tasks.query("SELECT status FROM tasks").single()["status"])
     }
 
     @Test
@@ -393,6 +407,49 @@ class HomeTasksScreenTest {
         compose.onNodeWithTag("week-strip-selected").performClick()
         waitFor { compose.onAllNodesWithTagCount("week-strip-selected") == 0 }
         waitFor { compose.onAllNodesWithTextCount("Near errand") == 1 }
+    }
+
+    private fun followDayLink(day: java.time.LocalDate) {
+        tasks.environment.homeRequests.post(HomeRequest.SelectDay(day))
+        waitFor { tasks.environment.homeRequests.requests.value == null && compose.onAllNodesWithTagCount("group-header-SelectedDay-null") == 1 }
+        waitFor {
+            val list = compose.onNodeWithTag("home-list").getBoundsInRoot()
+            val heading = compose.onNodeWithTag("group-header-SelectedDay-null").getBoundsInRoot()
+            heading.top - list.top < androidx.compose.ui.unit.Dp(24f)
+        }
+        assertEquals(0, compose.onAllNodesWithTagCount("home-header"))
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h500dp")
+    fun everyDayLinkScrollsToItsDayButLaterChangesToTheListDoNot() {
+        val day = java.time.LocalDate.of(2026, 11, 25)
+        repeat(12) { create(TaskDraft(title = "Errand $it", dueAt = Instant.parse("2026-11-25T05:00:00Z"))) }
+        show()
+        waitFor { compose.onAllNodesWithTagCount("home-header") == 1 }
+        followDayLink(day)
+
+        compose.onNodeWithTag("home-list").performScrollToIndex(0)
+        create(TaskDraft(title = "Lunch", dueAt = Instant.parse("2026-11-20T08:00:00Z")))
+        waitFor { compose.onAllNodesWithTextCount("One thing today") == 1 }
+        compose.waitForIdle()
+        compose.onNodeWithTag("home-headline").assertIsDisplayed()
+
+        followDayLink(day)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h500dp")
+    fun aDayLinkClosesTheHomeSearchAndShowsTheDay() {
+        repeat(12) { create(TaskDraft(title = "Errand $it", dueAt = Instant.parse("2026-11-25T05:00:00Z"))) }
+        show()
+        waitFor { compose.onAllNodesWithTagCount("home-search-toggle") == 1 }
+        compose.onNodeWithTag("home-search-toggle").performClick()
+        waitFor { compose.onAllNodesWithTagCount("home-search") == 1 }
+        compose.onNodeWithTag("home-search").performTextInput("Lunch")
+        followDayLink(java.time.LocalDate.of(2026, 11, 25))
+        compose.onNodeWithTag("home-list").performScrollToIndex(0)
+        assertEquals(0, compose.onAllNodesWithTagCount("home-search"))
     }
 
     @Test

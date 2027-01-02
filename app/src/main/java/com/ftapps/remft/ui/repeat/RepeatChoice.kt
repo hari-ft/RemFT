@@ -1,7 +1,10 @@
 package com.ftapps.remft.ui.repeat
 
 import com.ftapps.remft.domain.repeat.Edit
+import com.ftapps.remft.domain.repeat.Recurrence
+import com.ftapps.remft.domain.repeat.RepeatDays
 import com.ftapps.remft.domain.repeat.RepeatEditor
+import com.ftapps.remft.domain.repeat.RepeatEnd
 import com.ftapps.remft.domain.repeat.RepeatRule
 import com.ftapps.remft.domain.repeat.SeriesRecord
 import com.ftapps.remft.domain.repeat.WallClock
@@ -18,7 +21,17 @@ import java.time.temporal.ChronoUnit
 
 data class RepeatChoice(val rule: RepeatRule, val time: LocalTime, val remindMinutesBefore: Int?)
 
-data class ScheduleChange(val rule: RepeatRule, val time: LocalTime?, val remindMinutesBefore: Edit<Int?>?)
+data class ShownRepeat(val rule: RepeatRule, val restarts: Boolean = false) {
+    companion object {
+        fun of(rule: RepeatRule, timesLeft: Int?): ShownRepeat = when (timesLeft) {
+            null -> ShownRepeat(rule)
+            0 -> ShownRepeat(rule, restarts = true)
+            else -> ShownRepeat(rule.copy(end = RepeatEnd.Count(timesLeft)))
+        }
+    }
+}
+
+data class ScheduleChange(val rule: RepeatRule?, val time: LocalTime?, val remindMinutesBefore: Edit<Int?>?)
 
 enum class RingKind(val key: String) { At("at"), Before("before"), Keep("keep") }
 
@@ -48,14 +61,20 @@ data class RepeatTiming(
         return RepeatEditor.firstRepeatDue(rule, start) ?: start
     }
 
-    fun changeFrom(saved: RepeatRule, choice: RepeatChoice): ScheduleChange? {
-        val untouched = day != null && choice.rule == RepeatEditor.open(day, saved).rule
+    fun countedStart(rule: RepeatRule, time: LocalTime, now: LocalDateTime): LocalDateTime {
+        val start = startAt(time, now)
+        val first = Recurrence.countStart(rule, RepeatDays.key(start.toLocalDate()), RepeatDays.key(now.toLocalDate()))
+        return LocalDate.parse(first).atTime(start.toLocalTime())
+    }
+
+    fun changeFrom(shown: ShownRepeat, choice: RepeatChoice): ScheduleChange? {
+        val untouched = choice.rule == shown.rule || (day != null && choice.rule == RepeatEditor.open(day, shown.rule).rule)
         val change = ScheduleChange(
-            rule = if (untouched) saved else choice.rule,
+            rule = choice.rule.takeUnless { untouched && !shown.restarts },
             time = choice.time.takeIf { it != time },
             remindMinutesBefore = if (choice.remindMinutesBefore == remindMinutesBefore) null else Edit(choice.remindMinutesBefore),
         )
-        return change.takeIf { it.rule != saved || it.time != null || it.remindMinutesBefore != null }
+        return change.takeIf { it.rule != null || it.time != null || it.remindMinutesBefore != null }
     }
 
     companion object {

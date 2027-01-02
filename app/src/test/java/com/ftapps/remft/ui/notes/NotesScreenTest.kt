@@ -6,9 +6,12 @@ import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -258,6 +261,34 @@ class NotesScreenTest {
         waitForText("Alpha")
         compose.onNodeWithTag("notes-search").assertIsDisplayed()
         compose.onAllNodesWithTag("notes-search-clear").assertCountEquals(0)
+    }
+
+    @Test
+    fun searchTakesTheCursorWhenItOpensButNotAgainAfterRotation() {
+        val viewModel = NotesViewModel(env.repository, env.settings, env.tasks.environment)
+        val restorer = StateRestorationTester(compose)
+        restorer.setContent {
+            RemftTheme {
+                NotesScreen(
+                    viewModel = viewModel,
+                    bottomPadding = 0.dp,
+                    onOpenSettings = {},
+                    onOpenNote = {},
+                    onExport = { _, _ -> },
+                    onEditExternal = {},
+                    onImport = {},
+                    onOpenRecent = {},
+                    recents = emptyList<ExternalDocHandle>(),
+                )
+            }
+        }
+        compose.onNodeWithTag("notes-search-open").performClick()
+        compose.onNodeWithTag("notes-search").assertIsFocused()
+        restorer.emulateSavedInstanceStateRestore()
+        compose.onNodeWithTag("notes-search").assertIsNotFocused()
+        compose.onNodeWithTag("notes-search-close").performClick()
+        compose.onNodeWithTag("notes-search-open").performClick()
+        compose.onNodeWithTag("notes-search").assertIsFocused()
     }
 
     @Test

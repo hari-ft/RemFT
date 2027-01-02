@@ -64,7 +64,7 @@ class TaskTitleScopeTest {
         compose.setContent {
             RemftTheme(darkTheme = false) {
                 CompositionLocalProvider(LocalTasksEnvironment provides tasks.environment) {
-                    if (shown) TaskDetailScreen(taskId = taskId, onBack = {})
+                    if (shown) TaskDetailScreen(taskId = taskId, onBack = { shown = false })
                 }
             }
         }
@@ -80,6 +80,21 @@ class TaskTitleScopeTest {
     private fun cancelQuestion() {
         compose.onNodeWithTag("scope-cancel").performClick()
         waitFor { compose.onAllNodesWithTagCount("series-scope-dialog") == 0 }
+    }
+
+    private fun answerOnlyThisOne() {
+        compose.onNodeWithTag("scope-this").performClick()
+        compose.onNodeWithTag("scope-apply").performClick()
+        waitFor { compose.onAllNodesWithTagCount("series-scope-dialog") == 0 }
+    }
+
+    private fun delete(answer: String) {
+        compose.onNodeWithTag("task-delete").performClick()
+        waitFor { compose.onAllNodesWithTagCount("occurrence-delete-scope") == 1 }
+        compose.onNodeWithTag(answer).performClick()
+        waitFor { compose.onAllNodesWithTagCount("task-title") == 0 }
+        val undo = tasks.environment.undo
+        undo.resolve(undo.current.value!!, undo = true)
     }
 
     private fun leave() {
@@ -122,6 +137,34 @@ class TaskTitleScopeTest {
         leave()
         expectOnly(target, "Water the roses")
         assertEquals(emptyList<String>(), titled("Water the ferns"))
+    }
+
+    @Test
+    fun aTitleCorrectedAfterAnsweringOnlyThisOneStaysOnThisOne() {
+        val target = startWeekly()[1]
+        openAndType(target, "Water the ferns")
+        tapElsewhere()
+        answerOnlyThisOne()
+        waitFor { titled("Water the ferns") == listOf(target) }
+        type("Water the roses")
+        leave()
+        expectOnly(target, "Water the roses")
+    }
+
+    @Test
+    fun deletingOnlyThisOneWithAWaitingTitleAndUndoingRenamesNoOther() {
+        val target = startWeekly()[1]
+        openAndType(target, "Water the ferns")
+        delete("delete-scope-this")
+        expectOnly(target, "Water the ferns")
+    }
+
+    @Test
+    fun deletingTheComingOnesWithAWaitingTitleAndUndoingRenamesNoOther() {
+        val target = startWeekly()[1]
+        openAndType(target, "Water the ferns")
+        delete("delete-scope-future")
+        expectOnly(target, "Water the ferns")
     }
 
     @Test

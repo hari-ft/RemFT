@@ -12,6 +12,18 @@ class RepeatSentenceTest {
         sentence.sentence(rule, format, anchor)
 
     @Test
+    fun `a counted repeat says how many times are left once it runs`() {
+        val ten = RepeatRule(RepeatFreq.Daily, end = RepeatEnd.Count(10))
+        fun left(n: Int?) = sentence.sentence(ten, DateFormatId.DmyDot, null, n)
+        assertEquals("Every day · 10 times", left(null))
+        assertEquals("Every day · 10 times", left(10))
+        assertEquals("Every day · 6 times left", left(6))
+        assertEquals("Every day · 1 time left", left(1))
+        assertEquals("Every day · 10 times", left(0))
+        assertEquals("Every day · 1 time", say(RepeatRule(RepeatFreq.Daily, end = RepeatEnd.Count(1))))
+    }
+
+    @Test
     fun `the last day of the month`() {
         assertEquals("Every month on the last day · no end", say(RepeatRule(RepeatFreq.Monthly, byMonthDay = listOf(-1))))
     }

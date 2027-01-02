@@ -2858,6 +2858,534 @@
     "repeat": null,
     "priority": null
    }
+  },
+  {
+   "group": "lead-words",
+   "text": "Submit by 5pm",
+   "expect": {
+    "title": "Submit",
+    "due": "2026-10-16T17:00",
+    "repeat": null,
+    "priority": null,
+    "kinds": [
+     "time"
+    ]
+   }
+  },
+  {
+   "group": "lead-words",
+   "text": "Rent due by 5pm",
+   "expect": {
+    "title": "Rent",
+    "due": "2026-10-16T17:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "lead-words",
+   "text": "Leave until 5pm",
+   "expect": {
+    "title": "Leave",
+    "due": "2026-10-16T17:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "lead-words",
+   "text": "Vacation from friday",
+   "expect": {
+    "title": "Vacation",
+    "due": "2026-10-16T11:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "lead-words",
+   "text": "Trip from 15 jan to 20 jan",
+   "expect": {
+    "title": "Trip to 20 jan",
+    "due": "2027-01-15T11:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "lead-words",
+   "text": "Rent every month 2pm from 15 jan until 20 mar",
+   "expect": {
+    "title": "Rent",
+    "due": "2027-01-15T14:00",
+    "repeat": {
+     "freq": "monthly",
+     "interval": 1,
+     "end": {
+      "type": "until",
+      "until": "2027-03-20"
+     }
+    },
+    "priority": null,
+    "kinds": [
+     "repeat",
+     "time",
+     "due",
+     "repeat"
+    ]
+   }
+  },
+  {
+   "group": "lead-words",
+   "text": "Water plants every day from 15 jan",
+   "expect": {
+    "title": "Water plants",
+    "due": "2027-01-15T11:00",
+    "repeat": {
+     "freq": "daily",
+     "interval": 1,
+     "end": {
+      "type": "never"
+     }
+    },
+    "priority": null
+   }
+  },
+  {
+   "group": "lead-words",
+   "text": "Party on the 15th of November",
+   "expect": {
+    "title": "Party",
+    "due": "2026-11-15T11:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "lead-words",
+   "text": "Submit by the end of the month to Raj",
+   "expect": {
+    "title": "Submit to Raj",
+    "due": "2026-10-31T11:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "lead-words",
+   "text": "BBQ at the weekend",
+   "expect": {
+    "title": "BBQ",
+    "due": "2026-10-17T11:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "lead-words",
+   "text": "Book a table for 5pm",
+   "expect": {
+    "title": "Book a table",
+    "due": "2026-10-16T17:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "lead-words",
+   "text": "letter from Anna tomorrow",
+   "expect": {
+    "title": "letter from Anna",
+    "due": "2026-10-17T11:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "lead-words",
+   "text": "stand by me",
+   "expect": {
+    "title": "stand by me",
+    "due": null,
+    "repeat": null,
+    "priority": null,
+    "kinds": []
+   }
+  },
+  {
+   "group": "lead-words",
+   "text": "Walk to school 9am",
+   "expect": {
+    "title": "Walk to school",
+    "due": "2026-10-17T09:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "lead-words",
+   "text": "Carry on tomorrow",
+   "expect": {
+    "title": "Carry on",
+    "due": "2026-10-17T11:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "lead-words",
+   "text": "Pack for the weekend trip",
+   "expect": {
+    "title": "Pack for the trip",
+    "due": "2026-10-17T11:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "lead-words",
+   "text": "Buy snacks for 5pm meeting",
+   "expect": {
+    "title": "Buy snacks for meeting",
+    "due": "2026-10-16T17:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "lead-words",
+   "text": "Protect plants from sun",
+   "expect": {
+    "title": "Protect plants from sun",
+    "due": null,
+    "repeat": null,
+    "priority": null,
+    "kinds": []
+   }
+  },
+  {
+   "group": "lead-words",
+   "text": "Submit by 5pm",
+   "options": {
+    "ignored": [
+     "time:5pm"
+    ]
+   },
+   "expect": {
+    "title": "Submit by 5pm",
+    "due": null,
+    "repeat": null,
+    "priority": null,
+    "kinds": []
+   }
+  },
+  {
+   "group": "time-range",
+   "text": "Meeting from 5pm to 6pm",
+   "expect": {
+    "title": "Meeting",
+    "due": "2026-10-16T17:00",
+    "repeat": null,
+    "priority": null,
+    "kinds": [
+     "time"
+    ]
+   }
+  },
+  {
+   "group": "time-range",
+   "text": "Meeting from 5pm to 6",
+   "expect": {
+    "title": "Meeting",
+    "due": "2026-10-16T17:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "time-range",
+   "text": "Meeting from 5 to 6pm",
+   "expect": {
+    "title": "Meeting",
+    "due": "2026-10-16T17:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "time-range",
+   "text": "Call from 11 to 1pm",
+   "expect": {
+    "title": "Call",
+    "due": "2026-10-16T11:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "time-range",
+   "text": "Class from 9 to 5pm",
+   "expect": {
+    "title": "Class",
+    "due": "2026-10-17T09:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "time-range",
+   "text": "Meeting between 5pm and 6pm tomorrow",
+   "expect": {
+    "title": "Meeting",
+    "due": "2026-10-17T17:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "time-range",
+   "text": "Gym 6am - 7am",
+   "expect": {
+    "title": "Gym",
+    "due": "2026-10-17T06:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "time-range",
+   "text": "Standup every day from 9am to 9:30",
+   "expect": {
+    "title": "Standup",
+    "due": "2026-10-17T09:00",
+    "repeat": {
+     "freq": "daily",
+     "interval": 1,
+     "end": {
+      "type": "never"
+     }
+    },
+    "priority": null
+   }
+  },
+  {
+   "group": "time-range",
+   "text": "Medicine every day from 9am until 10 jan",
+   "expect": {
+    "title": "Medicine",
+    "due": "2026-10-17T09:00",
+    "repeat": {
+     "freq": "daily",
+     "interval": 1,
+     "end": {
+      "type": "until",
+      "until": "2027-01-10"
+     }
+    },
+    "priority": null
+   }
+  },
+  {
+   "group": "time-range",
+   "text": "Raise price from 5 to 6",
+   "expect": {
+    "title": "Raise price from 5 to 6",
+    "due": null,
+    "repeat": null,
+    "priority": null,
+    "kinds": []
+   }
+  },
+  {
+   "group": "weekday-next-week",
+   "text": "Submit report friday next week",
+   "now": "2026-12-28T10:00",
+   "expect": {
+    "title": "Submit report",
+    "due": "2027-01-08T11:00",
+    "repeat": null,
+    "priority": null,
+    "kinds": [
+     "due"
+    ]
+   }
+  },
+  {
+   "group": "weekday-next-week",
+   "text": "Submit report next week friday",
+   "now": "2026-12-28T10:00",
+   "expect": {
+    "title": "Submit report",
+    "due": "2027-01-08T11:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "weekday-next-week",
+   "text": "Submit report next week on friday",
+   "now": "2026-12-28T10:00",
+   "expect": {
+    "title": "Submit report",
+    "due": "2027-01-08T11:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "weekday-next-week",
+   "text": "Submit report by friday next week",
+   "now": "2026-12-28T10:00",
+   "expect": {
+    "title": "Submit report",
+    "due": "2027-01-08T11:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "weekday-next-week",
+   "text": "monday next week demo",
+   "now": "2026-12-28T10:00",
+   "expect": {
+    "title": "demo",
+    "due": "2027-01-04T11:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "weekday-next-week",
+   "text": "Party sat next week",
+   "now": "2026-12-28T10:00",
+   "expect": {
+    "title": "Party",
+    "due": "2027-01-09T11:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "weekday-next-week",
+   "text": "friday demo",
+   "now": "2026-12-28T10:00",
+   "expect": {
+    "title": "demo",
+    "due": "2027-01-01T11:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "weekday-next-week",
+   "text": "next friday demo",
+   "now": "2026-12-28T10:00",
+   "expect": {
+    "title": "demo",
+    "due": "2027-01-08T11:00",
+    "repeat": null,
+    "priority": null
+   }
+  },
+  {
+   "group": "until",
+   "text": "Gym every monday until friday",
+   "now": "2026-12-30T12:27",
+   "expect": {
+    "title": "Gym",
+    "due": "2027-01-04T13:27",
+    "repeat": {
+     "freq": "weekly",
+     "interval": 1,
+     "byWeekday": [
+      {
+       "day": "MO",
+       "ordinal": null
+      }
+     ],
+     "end": {
+      "type": "until",
+      "until": "2027-01-08"
+     }
+    },
+    "priority": null,
+    "kinds": [
+     "repeat",
+     "repeat"
+    ]
+   }
+  },
+  {
+   "group": "until",
+   "text": "Gym every monday 9am until friday",
+   "now": "2026-12-28T10:30",
+   "expect": {
+    "title": "Gym",
+    "due": "2027-01-04T09:00",
+    "repeat": {
+     "freq": "weekly",
+     "interval": 1,
+     "byWeekday": [
+      {
+       "day": "MO",
+       "ordinal": null
+      }
+     ],
+     "end": {
+      "type": "until",
+      "until": "2027-01-08"
+     }
+    },
+    "priority": null
+   }
+  },
+  {
+   "group": "until",
+   "text": "Gym every monday until friday",
+   "now": "2026-12-28T08:00",
+   "expect": {
+    "title": "Gym",
+    "due": "2026-12-28T09:00",
+    "repeat": {
+     "freq": "weekly",
+     "interval": 1,
+     "byWeekday": [
+      {
+       "day": "MO",
+       "ordinal": null
+      }
+     ],
+     "end": {
+      "type": "until",
+      "until": "2027-01-01"
+     }
+    },
+    "priority": null
+   }
+  },
+  {
+   "group": "until",
+   "text": "Gym every monday until 1 jan",
+   "now": "2026-12-30T12:27",
+   "expect": {
+    "title": "Gym",
+    "due": "2027-01-04T13:27",
+    "repeat": {
+     "freq": "weekly",
+     "interval": 1,
+     "byWeekday": [
+      {
+       "day": "MO",
+       "ordinal": null
+      }
+     ],
+     "end": {
+      "type": "until",
+      "until": "2027-01-04"
+     }
+    },
+    "priority": null
+   }
   }
  ]
 }

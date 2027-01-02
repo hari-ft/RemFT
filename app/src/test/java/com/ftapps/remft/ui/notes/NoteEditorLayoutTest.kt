@@ -1,6 +1,9 @@
 package com.ftapps.remft.ui.notes
 
+import android.net.Uri
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
@@ -31,6 +34,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = "w360dp-h800dp")
@@ -46,8 +50,8 @@ class NoteEditorLayoutTest {
 
     private var density = 1f
 
-    private fun show(id: String?, fontScale: Float) {
-        val viewModel = NoteEditorViewModel(SavedStateHandle(mapOf("id" to id, "external" to false)), env.repository, env.external, env.settings, env.tasks.environment)
+    private fun show(id: String?, fontScale: Float, external: Boolean = false) {
+        val viewModel = NoteEditorViewModel(SavedStateHandle(mapOf("id" to id, "external" to external)), env.repository, env.external, env.settings, env.tasks.environment)
         val export = env.exportViewModel()
         compose.setContent {
             density = LocalDensity.current.density
@@ -90,6 +94,13 @@ class NoteEditorLayoutTest {
     }
 
     @Test
+    fun oneWordAndOneCharacterAreSaidInTheSingular() {
+        val id = runBlocking { env.repository.create("Short", "w") }
+        show(id, 1f)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("1 word · 1 character").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
     fun theWordCountDoesNotPushTheFormatButtonsOffAtDoubleFontScale() {
         val id = runBlocking { env.repository.create("Long", (1..1000).joinToString(" ") { "w" }) }
         show(id, 2f)
@@ -98,6 +109,62 @@ class NoteEditorLayoutTest {
             val bounds = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
             assertTrue("$tag ${bounds.width}", bounds.width >= ICON_BUTTON_DP * density - 0.5f)
         }
+    }
+
+    private fun boundsOf(tag: String): Rect = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+
+    private fun assertTheWordCountIsShownInFull(fontScale: Float) {
+        val id = runBlocking { env.repository.create("Long", (1..1000).joinToString(" ") { "w" }) }
+        show(id, fontScale)
+        val text = "1000 words · 1999 characters"
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        assertLabelInFull(text)
+        val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val counts = boundsOf("note-counts")
+        assertTrue("$counts", counts.left >= screen.left && counts.right <= screen.right + 0.5f)
+        listOf("mode-source", "mode-reading", "open-outline", "open-find", "note-toolbar").forEach { tag ->
+            assertFalse("$tag ${boundsOf(tag)} $counts", counts.overlaps(boundsOf(tag)))
+        }
+    }
+
+    @Test
+    fun theWordCountIsShownInFullAtNormalFontScale() = assertTheWordCountIsShownInFull(1f)
+
+    @Test
+    fun theWordCountIsShownInFullAtLargerFontScale() = assertTheWordCountIsShownInFull(1.5f)
+
+    private fun places(): Map<String, Offset> =
+        listOf("mode-bar", "mode-source", "mode-reading", "open-outline", "open-find", "note-toolbar", "note-title").associateWith { boundsOf(it).topLeft }
+
+    private fun assertNothingMovesWhenSavedAppears(fontScale: Float) {
+        show(null, fontScale)
+        val before = places()
+        val counts = boundsOf("note-counts")
+        compose.onNodeWithTag("note-title").performTextInput("Plan")
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Saved").fetchSemanticsNodes().isNotEmpty() }
+        assertLabelInFull("Saved")
+        assertEquals(before, places())
+        assertEquals(counts, boundsOf("note-counts"))
+    }
+
+    @Test
+    fun nothingMovesWhenSavedAppearsAtNormalFontScale() = assertNothingMovesWhenSavedAppears(1f)
+
+    @Test
+    fun nothingMovesWhenSavedAppearsAtLargerFontScale() = assertNothingMovesWhenSavedAppears(1.5f)
+
+    @Test
+    @Config(qualifiers = "w320dp-h800dp")
+    fun nothingMovesWhenAnOpenedFileGetsUnsavedChangesAtDoubleFontScale() {
+        val file = File(env.dir, "plan.md").apply { writeText("start") }
+        runBlocking { env.external.open(Uri.fromFile(file), fresh = true) }
+        show(null, 2f, external = true)
+        val before = places()
+        compose.onNodeWithTag("note-source").performTextInput("more ")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Unsaved changes").fetchSemanticsNodes().isNotEmpty() }
+        assertLabelInFull("Unsaved changes")
+        assertEquals(before, places())
     }
 
     @Test

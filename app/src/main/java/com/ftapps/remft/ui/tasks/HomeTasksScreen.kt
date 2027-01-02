@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -122,6 +123,9 @@ import androidx.compose.ui.text.rememberTextMeasurer
 
 private val SideCalendarWidth = 356.dp
 
+private const val HOME_TOP_ITEMS = 2
+private const val HOME_CARD_ITEMS = 4
+
 @Composable
 fun HomeTasksScreen(bottomPadding: Dp, onOpenSettings: () -> Unit, onOpenTask: (String) -> Unit, onOpenAutoBackup: () -> Unit = {}) {
     val env = LocalTasksEnvironment.current
@@ -134,6 +138,8 @@ fun HomeTasksScreen(bottomPadding: Dp, onOpenSettings: () -> Unit, onOpenTask: (
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var monthOpen by rememberSaveable { mutableStateOf(false) }
+    var linkedDay by rememberSaveable { mutableStateOf<LocalDate?>(null) }
+    val listState = rememberLazyListState()
     val searching = searchOpen && searchQuery.isNotBlank()
     val request by env.homeRequests.requests.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -144,7 +150,12 @@ fun HomeTasksScreen(bottomPadding: Dp, onOpenSettings: () -> Unit, onOpenTask: (
     LaunchedEffect(request) {
         when (val current = request) {
             HomeRequest.Create -> if (env.homeRequests.take(current)) openSheet()
-            is HomeRequest.SelectDay -> if (env.homeRequests.take(current)) vm.select(current.day)
+            is HomeRequest.SelectDay -> if (env.homeRequests.take(current)) {
+                searchOpen = false
+                searchQuery = ""
+                vm.select(current.day)
+                linkedDay = current.day
+            }
             null -> Unit
         }
     }
@@ -180,6 +191,13 @@ fun HomeTasksScreen(bottomPadding: Dp, onOpenSettings: () -> Unit, onOpenTask: (
         AlarmRefreshBox(Modifier.weight(1f).fillMaxWidth()) {
             BoxWithConstraints(Modifier.fillMaxSize().testTag("screen-home")) {
                 val wide = maxWidth >= Breakpoints.homeSideCalendar
+                LaunchedEffect(linkedDay, state, searching, wide) {
+                    val day = linkedDay ?: return@LaunchedEffect
+                    val groups = (state.load as? ListLoad.Ready)?.items ?: return@LaunchedEffect
+                    if (searching || state.selectedDay != day) return@LaunchedEffect
+                    linkedDay = null
+                    listState.requestScrollToItem(linkedDayIndex(groups, calendarInList = !wide && state.calendarVisible))
+                }
                 val quickAddHint = state.selectedDay?.let {
                     stringResource(R.string.home_quickAddForDay).fill("date" to DateFormats.date(it.atStartOfDay(), format))
                 } ?: stringResource(R.string.home_quickAddHint)
@@ -262,7 +280,7 @@ fun HomeTasksScreen(bottomPadding: Dp, onOpenSettings: () -> Unit, onOpenTask: (
                 }
                 if (wide) {
                     Row(Modifier.fillMaxSize()) {
-                        LazyColumn(Modifier.weight(1f).fillMaxHeight().testTag("home-list"), contentPadding = listPadding) {
+                        LazyColumn(Modifier.weight(1f).fillMaxHeight().testTag("home-list"), state = listState, contentPadding = listPadding) {
                             header()
                             if (results != null) searchResults(results) else homeBody(state, format, env.repository.zone, rowActions, vm::retry)
                         }
@@ -277,7 +295,7 @@ fun HomeTasksScreen(bottomPadding: Dp, onOpenSettings: () -> Unit, onOpenTask: (
                         }
                     }
                 } else {
-                    LazyColumn(Modifier.fillMaxSize().testTag("home-list"), contentPadding = listPadding) {
+                    LazyColumn(Modifier.fillMaxSize().testTag("home-list"), state = listState, contentPadding = listPadding) {
                         header()
                         if (results != null) {
                             searchResults(results)
@@ -316,6 +334,15 @@ class RowActions(
     val onDelete: (Task) -> Unit,
     val attached: Set<String> = emptySet(),
 )
+
+private fun linkedDayIndex(groups: List<HomeGroup>, calendarInList: Boolean): Int {
+    val aboveCalendar = HOME_TOP_ITEMS + HOME_CARD_ITEMS
+    return when {
+        groups.firstOrNull()?.bucket == HomeBucket.SelectedDay -> if (calendarInList) aboveCalendar + 1 else aboveCalendar
+        calendarInList -> aboveCalendar
+        else -> 0
+    }
+}
 
 private fun homeDateLines(today: LocalDate, format: DateFormatId): List<String> {
     if (today == LocalDate.MIN) return listOf("")

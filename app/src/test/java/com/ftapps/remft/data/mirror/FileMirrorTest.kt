@@ -257,6 +257,24 @@ class FileMirrorTest {
     }
 
     @Test
+    fun aDownloadThatCannotBePutInPlaceIsNotAnUnknownProblemAndLeavesNoHalfFile() = runBlocking {
+        mirror().catchUp()
+        val target = File(filesDir, "01F1.png")
+        target.delete()
+        File(target, "inside").mkdirs()
+        try {
+            mirror().download(mirror().pendingDownloads().single())
+            fail()
+        } catch (e: OneDriveException) {
+            assertEquals(OneDriveErrors.PHONE_WRITE, e.code)
+        }
+        assertFalse(File(filesDir.path + FileMirror.INCOMING_SUFFIX, "01F1.png.part").exists())
+        assertEquals(setOf("01F1.png", "01F2.txt"), filesDir.list().orEmpty().toSet())
+        target.deleteRecursively()
+        assertEquals(receipt.toList(), mirror().download(mirror().pendingDownloads().single()).readBytes().toList())
+    }
+
+    @Test
     fun aDownloadOneDriveCannotFindIsMarkedRemoteMissing() = runBlocking {
         mirror().catchUp()
         File(filesDir, "01F1.png").delete()
@@ -353,6 +371,9 @@ class FakeRemote : MirrorRemote {
     var corruptNextPut = false
     val failPuts = HashMap<String, String>()
     var onPut: ((String) -> Unit)? = null
+    var onMove: (() -> Unit)? = null
+    val failDownloads = HashMap<String, String>()
+    val downloads = ArrayList<String?>()
 
     fun addFile(path: String, bytes: ByteArray): String {
         ensureParent(path)
@@ -462,6 +483,7 @@ class FakeRemote : MirrorRemote {
         val old = items[id]!!.path
         check(!into.path.equals(old, ignoreCase = true) && !into.path.lowercase().startsWith(old.lowercase() + "/"))
         moves++
+        onMove?.invoke()
         history.getOrPut(id) { ArrayList() }.add(target)
         for ((key, item) in items) {
             if (key != id && item.path.lowercase().startsWith(old.lowercase() + "/")) {
@@ -494,6 +516,8 @@ class FakeRemote : MirrorRemote {
         flatName: String?,
         onProgress: ((Long) -> Unit)?,
     ): RemoteHit? {
+        downloads.add(itemId)
+        failDownloads[itemId]?.let { throw OneDriveException(it) }
         val direct = itemId?.takeIf { items.containsKey(it) } ?: path?.let { idOfPath(it) }
         val hit = if (direct != null) {
             RemoteHit(itemId?.takeIf { it == direct }, path)

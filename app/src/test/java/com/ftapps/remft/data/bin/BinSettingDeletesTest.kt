@@ -3,6 +3,7 @@ package com.ftapps.remft.data.bin
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.ftapps.remft.data.notes.NotesRepository
 import com.ftapps.remft.data.tasks.PendingDeletes
+import com.ftapps.remft.domain.repeat.RepeatBasis
 import com.ftapps.remft.domain.repeat.RepeatFreq
 import com.ftapps.remft.domain.repeat.RepeatRule
 import com.ftapps.remft.domain.tasks.TaskDraft
@@ -84,6 +85,22 @@ class BinSettingDeletesTest {
         repository.addChecklistItem(rows[5]["id"]!!, "Buy soil")
         val bytes = attach("task", rows[6]["id"]!!, "F-SERIES")
         Series(seriesId, rows, target, bytes)
+    }
+
+    @Test
+    fun reopeningAnAfterCompletionTaskWithTheBinOffLeavesNothingInTheBin() = runBlocking {
+        val t = open(binOn = false)
+        val id = t.repository.create(TaskDraft(title = "Clean filter", dueAt = due))
+        val seriesId = t.series.start(id, RepeatRule(freq = RepeatFreq.Daily, basis = RepeatBasis.Completion), due)!!
+        t.repository.update(id, TaskPatch(status = "completed"))
+        val next = t.query("SELECT id FROM tasks WHERE series_id = '$seriesId' AND id != '$id'").single()["id"]!!
+        t.repository.addChecklistItem(next, "Buy soap")
+        val bytes = t.attach("task", next, "F-NEXT")
+        t.repository.update(id, TaskPatch(status = "open"))
+        assertEquals(0, t.count("SELECT id FROM tasks WHERE id = '$next'"))
+        assertEquals(0, t.count("SELECT id FROM trash_items"))
+        assertEquals(0, t.count("SELECT id FROM file_rows"))
+        assertFalse(bytes.exists())
     }
 
     private suspend fun TestTasks.deleteThisAndFuture(env: TasksEnvironment, s: Series) {

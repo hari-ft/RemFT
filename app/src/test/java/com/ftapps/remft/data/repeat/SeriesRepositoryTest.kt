@@ -145,6 +145,27 @@ class SeriesRepositoryTest {
     }
 
     @Test
+    fun deletingFromADayLeftOfAnEndedSeriesTakesTheLaterDaysTooAndARestoreBringsThemBackAsPlainTasks() = runBlocking {
+        val (_, seriesId) = startSeries(weekly)
+        val rows = occurrences(seriesId)
+        t.series.stopFromHere(seriesId, rows[4]["occurrence_date"], rows[4]["id"]!!)
+        assertTrue(t.query("SELECT id FROM task_series").isEmpty())
+        val left = occurrences(seriesId)
+        assertEquals(4, left.size)
+
+        val stopped = t.series.stoppedIds(seriesId, left[1]["occurrence_date"], left[1]["id"]!!)
+        assertEquals(left.drop(1).map { it["id"] }.toSet(), stopped)
+        t.series.stopFromHere(seriesId, left[1]["occurrence_date"], left[1]["id"]!!)
+        assertEquals(listOf(left[0]["id"]), occurrences(seriesId).map { it["id"] })
+
+        val entry = t.query("SELECT id FROM trash_items WHERE entity_id = '${left[1]["id"]}'").single()
+        assertTrue(bin().restore(entry["id"]!!))
+        val back = t.query("SELECT id, title, due_at, series_id FROM tasks ORDER BY due_at")
+        assertEquals(left.map { it["id"] to it["due_at"] }, back.map { it["id"] to it["due_at"] })
+        assertEquals(listOf(seriesId, null, null, null), back.map { it["series_id"] })
+    }
+
+    @Test
     fun stoppingAnAfterCompletionSeriesFromItsOpenOccurrenceIsRestorable() = runBlocking {
         val rule = RepeatRule(freq = RepeatFreq.Daily, interval = 2, basis = RepeatBasis.Completion)
         val (id, seriesId) = startSeries(rule)

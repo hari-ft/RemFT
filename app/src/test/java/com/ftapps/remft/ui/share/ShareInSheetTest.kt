@@ -6,8 +6,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -16,11 +20,15 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.ftapps.remft.domain.repeat.RepeatFreq
+import com.ftapps.remft.domain.repeat.RepeatRule
 import com.ftapps.remft.domain.tasks.TaskDraft
 import com.ftapps.remft.testing.TestFiles
 import com.ftapps.remft.ui.files.LocalFilesEnvironment
 import com.ftapps.remft.ui.tasks.LocalTasksEnvironment
+import com.ftapps.remft.ui.tasks.onAllNodesWithTagCount
 import com.ftapps.remft.ui.theme.RemftTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,8 +44,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import java.io.File
+import java.time.Instant
 
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = "w411dp-h1800dp")
@@ -198,6 +208,49 @@ class ShareInSheetTest {
         assertEquals(rent, rows().single()["target_id"])
         assertEquals(listOf(rent), opened)
         assertEquals(listOf("Attaching 1 file to the task"), messages)
+    }
+
+    private fun startWeekly(): List<String> = runBlocking {
+        val due = Instant.parse("2026-11-21T04:30:00Z")
+        val id = rig.tasks.repository.create(TaskDraft(title = "Water the plants", dueAt = due))
+        val seriesId = rig.tasks.series.start(id, RepeatRule(RepeatFreq.Weekly), due)!!
+        rig.query("SELECT id FROM tasks WHERE series_id = '$seriesId' ORDER BY occurrence_date").map { it["id"]!! }
+    }
+
+    private fun dateLine(taskId: String) = compose.onNodeWithTag("sharein-task-$taskId-date", useUnmergedTree = true)
+
+    @Test
+    fun theTaskListShowsWhichDayEachRepeatOfATaskIsOnInOrder() {
+        val ids = startWeekly()
+        val undated = runBlocking { rig.tasks.repository.create(TaskDraft(title = "Buy stamps")) }
+        share("receipt.png")
+        click("sharein-dest-task")
+        waitFor { exists("sharein-task-${ids[1]}") }
+        dateLine(ids[0]).assertTextEquals("21/11/2026 10:00 AM")
+        dateLine(ids[1]).assertTextEquals("28/11/2026 10:00 AM")
+        val tops = ids.take(2).map { compose.onNodeWithTag("sharein-task-$it").getBoundsInRoot().top.value }
+        assertTrue(tops[0] < tops[1])
+        assertTrue(exists("sharein-task-$undated"))
+        assertEquals(0, compose.onAllNodesWithTagCount("sharein-task-$undated-date"))
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h1800dp", fontScale = 2f)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun theDayInTheTaskListFollowsTheDateFormatAndIsNotCutOffAtALargeFont() {
+        runBlocking { rig.settings.set("remft_date_format", "iso") }
+        val ids = startWeekly()
+        share("receipt.png")
+        click("sharein-dest-task")
+        waitFor { exists("sharein-task-${ids[0]}") }
+        waitFor { textShown("2026-11-21 10:00") }
+        val results = mutableListOf<TextLayoutResult>()
+        dateLine(ids[0]).fetchSemanticsNode().config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
+        val layout = results.single()
+        assertEquals(2f, layout.layoutInput.density.fontScale)
+        assertTrue(layout.multiParagraph.maxIntrinsicWidth <= layout.layoutInput.constraints.maxWidth)
+        assertFalse(layout.didOverflowHeight)
+        assertFalse((0 until layout.lineCount).any(layout::isLineEllipsized))
     }
 
     @Test

@@ -188,7 +188,7 @@ class MirrorPass(
         val other = trackedAt(want, key)
         if (other != null) {
             if (other in layout.folders || holdsNeeded(other, layout)) return createRenamed(key, want, desired)
-            goneToReview(other)
+            clearAway(other, layout)
         }
         if (MirrorPaths.isBinPath(want)) {
             val home = MirrorPaths.ROOT + want.substring(MirrorPaths.BIN_FOLDER.length)
@@ -255,7 +255,7 @@ class MirrorPass(
                 val other = trackedAt(want, key)
                 if (other == null) return merge(key, st, want, desired)
                 if (other in layout.folders || holdsNeeded(other, layout)) return renameMove(key, st, want, desired)
-                goneToReview(other)
+                clearAway(other, layout)
                 return retry && moveFolder(key, st, want, desired, layout, false)
             }
         }
@@ -338,6 +338,12 @@ class MirrorPass(
             }
         }
         return null
+    }
+
+    private suspend fun clearAway(key: String, layout: MirrorLayout) {
+        val st = folders?.get(key) ?: return
+        if (recycling) goneRows(layout, layout.files.keys, under = st.path)
+        if (layout.complete && recycleEmpty(st.itemId, st.path)) vacate(st.path) else goneToReview(key)
     }
 
     private suspend fun goneToReview(key: String) {
@@ -555,9 +561,9 @@ class MirrorPass(
     }
 
     suspend fun review(layout: MirrorLayout, needed: Map<String, String>, rows: Map<String, MirrorRecord>) {
-        if (recycling) goneRows(layout, needed)
+        if (recycling) goneRows(layout, needed.keys)
         goneFolders(layout, needed, rows)
-        goneRows(layout, needed)
+        goneRows(layout, needed.keys)
         val current = if (sweepOnce(layout, needed)) placeAgain(layout) else needed
         tidyBin(layout, current)
         if (swept && layout.complete && !leftoversWaiting) {
@@ -647,13 +653,14 @@ class MirrorPass(
         }
     }
 
-    private suspend fun goneRows(layout: MirrorLayout, needed: Map<String, String>) {
+    private suspend fun goneRows(layout: MirrorLayout, needed: Set<String>, under: String? = null) {
         if (!layout.complete) return
         val rows = io { rowsNow() }
         val stale = clock().minus(UPLOAD_STALE)
-        val inUse = needed.keys.mapNotNull { rows[it]?.itemId }.toSet()
+        val inUse = needed.mapNotNull { rows[it]?.itemId }.toSet()
         for (row in rows.values) {
-            if (needed.containsKey(row.localPath)) continue
+            if (row.localPath in needed) continue
+            if (under != null && row.remotePath?.let { MirrorPaths.isUnder(it, under) } != true) continue
             if (row.state == MirrorState.UPLOADING && row.updatedAt?.isAfter(stale) == true) {
                 leftoversWaiting = true
                 continue

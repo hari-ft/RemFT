@@ -52,13 +52,14 @@ object AutoBackupHealth {
             store.flow(SettingKeys.AutoBackupUnavailable.name),
             store.flow(DestinationStatus.key(OneDriveConfig.DESTINATION_ID)),
             store.flow(SettingKeys.AutoBackupPaused.name),
-        ) { last, unavailable, status, pause -> listOf(last, unavailable, status, pause) }
+            store.flow(SettingKeys.OneDriveAccountChecked.name),
+        ) { last, unavailable, status, pause, checked -> listOf(last, unavailable, status, pause, checked) }
         return combine(core, outcome, connected) { c, o, isConnected ->
             AutoBackupSnapshot(
                 on = c[0] == OneDriveAuth.TRUE,
                 connected = isConnected != false,
                 reconnect = c[1] == OneDriveAuth.TRUE,
-                account = c[2]?.takeIf { it.isNotBlank() },
+                account = OneDriveAccountCheck.checkedName(c[2], o[4]),
                 schedule = BackupSchedule.parse(c[3]),
                 keepDays = Retention.keepDays(c[4]),
                 lastOk = UtcText.parse(o[0]),

@@ -104,6 +104,7 @@ class TaskSheetState(
     remindAt: LocalDateTime?,
     isUrgent: Boolean,
     remindAuto: Boolean,
+    remindCleared: Boolean = false,
 ) {
     var title by mutableStateOf(title)
     var description by mutableStateOf(description)
@@ -112,10 +113,12 @@ class TaskSheetState(
     var remindAt by mutableStateOf(remindAt)
     var isUrgent by mutableStateOf(isUrgent)
     var remindAuto by mutableStateOf(remindAuto)
+    var remindCleared by mutableStateOf(remindCleared)
+        private set
 
     fun syncAutoReminder(now: LocalDateTime) {
         val due = dueAt
-        if (due != null && (remindAt == null || remindAuto)) {
+        if (due != null && (remindAuto || (remindAt == null && !remindCleared))) {
             remindAt = TaskDefaults.autoReminderFor(due, now)
             remindAuto = true
         } else if (due == null && remindAuto) {
@@ -132,6 +135,11 @@ class TaskSheetState(
     fun changeRemind(value: LocalDateTime?) {
         remindAt = value
         remindAuto = false
+    }
+
+    fun changeRemindByHand(value: LocalDateTime?) {
+        changeRemind(value)
+        remindCleared = value == null
     }
 
     val descriptionOrNull: String? get() = description.trim().ifEmpty { null }
@@ -151,6 +159,7 @@ class TaskSheetState(
                     it.remindAt?.toString().orEmpty(),
                     it.isUrgent,
                     it.remindAuto,
+                    it.remindCleared,
                 )
             },
             restore = {
@@ -162,6 +171,7 @@ class TaskSheetState(
                     (it[4] as String).takeIf(String::isNotEmpty)?.let(LocalDateTime::parse),
                     it[5] as Boolean,
                     it[6] as Boolean,
+                    it.getOrNull(7) as? Boolean ?: false,
                 )
             },
         )

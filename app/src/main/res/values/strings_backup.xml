@@ -3,4 +3,9 @@
     <string name="backup_checking">Checking the backup…</string>
     <string name="backup_lastBackupAt">Last backup {date}</string>
     <string name="backup_noBackupYet">No backup yet</string>
+    <string name="backup_error_no_space">Not enough space on the phone. Free some space and try again.</string>
+    <string name="autoBackup_error_PHONE_FULL">not enough space on the phone</string>
+    <string name="autoBackup_error_PHONE_WRITE">the file could not be saved on this phone</string>
+    <string name="mirror_fetchNoSpace">Not enough space on the phone to download this file. Free some space and try again.</string>
+    <string name="syncnow_stoppedRest">Stopped early — the rest will sync on its own</string>
 </resources>

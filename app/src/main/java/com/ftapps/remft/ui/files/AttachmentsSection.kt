@@ -34,10 +34,10 @@ fun AttachmentsSection(
     onMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
     launcher: AttachLauncher? = null,
+    ui: FileUiState = rememberFileUiState(),
 ) {
     val env = LocalFilesEnvironment.current ?: return
     val scope = rememberCoroutineScope()
-    val ui = rememberFileUiState()
     val format = rememberDateFormat(env)
     val rows by remember(targetType, targetId) { env.files.watchTarget(targetType, targetId) }.collectAsState(emptyList<FileRowEntity>())
     val jobs by env.uploads.jobs.collectAsState()

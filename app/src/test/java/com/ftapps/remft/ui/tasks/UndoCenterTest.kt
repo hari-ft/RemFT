@@ -77,4 +77,17 @@ class UndoCenterTest {
         undo.post("b", "b deleted") {}
         assertEquals(false, undo.shown(first))
     }
+
+    @Test
+    fun aDeleteDroppedByARestoreTakesItsRequestAway() {
+        var generation = 1
+        var commits = 0
+        val center = UndoCenter(PendingDeletes(scope, window = 5_000, settle = 1_000, generation = { generation }))
+        center.post("a", "deleted") { commits++ }
+        generation = 2
+        scope.advanceTimeBy(5_100)
+        scope.runCurrent()
+        assertEquals(0, commits)
+        assertNull(center.current.value)
+    }
 }

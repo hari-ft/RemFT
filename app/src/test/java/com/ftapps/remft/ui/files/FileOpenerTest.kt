@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.ftapps.remft.R
+import com.ftapps.remft.data.files.FetchProblem
 import com.ftapps.remft.data.onedrive.OneDriveErrors
 import com.ftapps.remft.data.onedrive.OneDriveException
 import com.ftapps.remft.testing.TestFiles
@@ -95,6 +96,15 @@ class FileOpenerTest {
         val outcome = attempt(r, notHere(r)).first
         assertEquals(OpenOutcome.Offline, outcome)
         assertEquals(R.string.mirror_fetchOffline, FileOpener.messageOf(outcome))
+    }
+
+    @Test
+    fun aFullPhoneIsNotReportedAsOffline() {
+        val r = open(failingWith(OneDriveErrors.PHONE_FULL))
+        val outcome = attempt(r, notHere(r)).first
+        assertEquals(OpenOutcome.NoSpace, outcome)
+        assertEquals(R.string.mirror_fetchNoSpace, FileOpener.messageOf(outcome))
+        assertEquals(R.string.mirror_fetchNoSpace, FileOpener.fetchMessageOf(FetchProblem.NoSpace))
     }
 
     @Test

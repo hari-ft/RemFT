@@ -244,4 +244,17 @@ class AttachmentStoreTest {
         assertEquals(0, result.purged)
         assertNotNull(result.sweep)
     }
+
+    @Test
+    fun maintenanceDropsOldDraftsAndAFailureThereDoesNotStopTheSweep() = runBlocking {
+        val r = open()
+        var asked = 0
+        val maintenance = FilesMaintenance(r.bin, r.attachments, dropOldDrafts = {
+            asked++
+            error("storage not ready")
+        })
+        val result = maintenance.runAtStart()
+        assertEquals(1, asked)
+        assertNotNull(result.sweep)
+    }
 }

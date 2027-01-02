@@ -6,6 +6,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.MonthDay
 import java.time.YearMonth
+import java.time.temporal.TemporalAdjusters
 
 internal class QuickParser(private val text: String, private val o: QuickParseOptions) {
 
@@ -14,7 +15,11 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
         val bare: String = norm.replace("'", "")
     }
 
-    private class DateHit(val day: LocalDate, val len: Int, val weekdayToday: Boolean = false)
+    private enum class DateShape { Exact, Weekday, Weekend, MonthEnd, Relative }
+
+    private class DateHit(val day: LocalDate, val len: Int, val shape: DateShape, val weekdayToday: Boolean = false) {
+        val comesWeekly: Boolean get() = shape == DateShape.Weekday || shape == DateShape.Weekend
+    }
 
     private class DateParts(val day: Int, val month: Int, val year: Int?, val len: Int)
 
@@ -37,7 +42,9 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
 
     private class TimeForm(val hour: Int, val minute: Int, val len: Int, val shape: TimeShape)
 
-    private class Placed(val token: QuickToken, val cand: Cand)
+    private class Clock(val hour: Int, val minute: Int, val len: Int, val sure: Boolean, val marked: Boolean)
+
+    private class Placed(val token: QuickToken, val cand: Cand, val at: Int)
 
     private val words: List<Word> = nonSpace.findAll(text).map { Word(it.value, it.range.first, it.range.last + 1) }.toList()
     private val today: LocalDate = o.now.toLocalDate()
@@ -111,7 +118,7 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
 
     private fun namedDates(i: Int): List<DateHit> = namedParts(i).mapNotNull(::hit)
 
-    private fun hit(parts: DateParts): DateHit? = resolve(parts.day, parts.month, parts.year)?.let { DateHit(it, parts.len) }
+    private fun hit(parts: DateParts): DateHit? = resolve(parts.day, parts.month, parts.year)?.let { DateHit(it, parts.len, DateShape.Exact) }
 
     private fun numericParts(i: Int): DateParts? {
         val word = n(i)
@@ -167,8 +174,7 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
         val lead = if (open == "from" || open == "between") 1 else 0
         for (from in datePartsAt(i + lead)) {
             val joint = i + lead + from.len
-            val joined = if (open == "between") n(joint) == "and" else n(joint) in rangeJoints || words.getOrNull(joint)?.raw in rangeDashes
-            if (!joined) continue
+            if (!joins(open, joint)) continue
             for (to in datePartsAt(joint + 1)) {
                 val end = joint + 1 + to.len
                 val yearly = yearlyWords(end)
@@ -178,6 +184,9 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
         }
         return emptyList()
     }
+
+    private fun joins(open: String, i: Int): Boolean =
+        if (open == "between") n(i) == "and" else n(i) in rangeJoints || words.getOrNull(i)?.raw in rangeDashes
 
     private fun lastDays(i: Int): List<Cand> {
         if (n(i) !in lastDayKeywords) return emptyList()
@@ -214,12 +223,12 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
         val w = n(i)
         val w1 = n(i + 1)
         val w2 = n(i + 2)
-        fun add(day: LocalDate, len: Int) = out.add(DateHit(day, len))
+        fun add(day: LocalDate, len: Int, shape: DateShape = DateShape.Relative) = out.add(DateHit(day, len, shape))
 
         if (w == "today") add(today, 1)
         if (w == "tomorrow" || w == "tmrw") add(plusDays(today, 1), 1)
-        if (w == "day" && w1 == "after" && w2 == "tomorrow") add(plusDays(today, 2), 3)
-        if (w == "the" && w1 == "day" && w2 == "after" && n(i + 3) == "tomorrow") add(plusDays(today, 2), 4)
+        if (w == "day" && w1 == "after" && w2 == "tomorrow") add(plusDays(today, 2), 3, DateShape.Exact)
+        if (w == "the" && w1 == "day" && w2 == "after" && n(i + 3) == "tomorrow") add(plusDays(today, 2), 4, DateShape.Exact)
 
         fun plus(count: Int, unit: String): LocalDate? = when (unit) {
             "day", "days" -> plusDays(today, count)
@@ -242,12 +251,12 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
 
         val saturday = plusDays(today, (6 - dow + 7) % 7)
         val at = if (w == "this") i + 1 else i
-        if (n(at) == "weekend") add(saturday, at - i + 1)
+        if (n(at) == "weekend") add(saturday, at - i + 1, DateShape.Weekend)
 
         val monthEnd = today.withDayOfMonth(today.lengthOfMonth())
         if (w == "end" && w1 == "of") {
-            if (w2 == "month") add(monthEnd, 3)
-            if (w2 == "the" && n(i + 3) == "month") add(monthEnd, 4)
+            if (w2 == "month") add(monthEnd, 3, DateShape.MonthEnd)
+            if (w2 == "the" && n(i + 3) == "month") add(monthEnd, 4, DateShape.MonthEnd)
         }
         return out
     }
@@ -259,9 +268,13 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
         val w1 = n(i + 1)
         if (w == "this" || w == "on") prefixes.add(1 to 0)
         if (w == "next") prefixes.add(1 to 1)
-        if (w == "next" && w1 == "week") prefixes.add(2 to 1)
+        if (w == "next" && w1 == "week") prefixes.add((if (n(i + 2) == "on") 3 else 2) to 1)
         if (w == "coming") prefixes.add(1 to 2)
         for ((plen, mode) in prefixes) {
+            val inNextWeek = if (mode == 0) nextWeekWords(i + plen + 1) else 0
+            if (inNextWeek > 0) {
+                plainWeekday(i + plen)?.let { out.add(DateHit(nextWeek(it), plen + 1 + inNextWeek, DateShape.Weekday)) }
+            }
             val weekday = weekday(i + plen, keyworded = keyworded || plen > 0) ?: continue
             var isToday = false
             val day = when (mode) {
@@ -276,9 +289,14 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
                     plusDays(today, delta)
                 }
             }
-            out.add(DateHit(day, plen + 1, weekdayToday = isToday))
+            out.add(DateHit(day, plen + 1, DateShape.Weekday, weekdayToday = isToday))
         }
         return out
+    }
+
+    private fun nextWeekWords(i: Int): Int {
+        val at = if (n(i) == "of") i + 1 else i
+        return if (n(at) == "next" && n(at + 1) == "week") at - i + 2 else 0
     }
 
     private fun schedule(i: Int): List<Cand> {
@@ -334,48 +352,53 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
         return null
     }
 
+    private fun clock(i: Int): Clock? {
+        when (n(i)) {
+            "noon", "midday" -> return Clock(12, 0, 1, sure = true, marked = true)
+            "midnight" -> return Clock(0, 0, 1, sure = true, marked = true)
+        }
+        val form = timeForm(i) ?: return null
+        if (form.shape == TimeShape.AmPm) return Clock(form.hour, form.minute, form.len, sure = true, marked = true)
+        val oclock = if (b(i + form.len) == "oclock") 1 else 0
+        val len = form.len + oclock
+        val (name, periodLen) = period(i + len) ?: ("" to 0)
+        val hour = when (name) {
+            "morning" -> if (form.hour == 12) 0 else form.hour.takeIf { it < 12 }
+            "afternoon", "evening" -> if (form.hour < 12) form.hour + 12 else form.hour
+            "night" -> if (form.hour == 12) 0 else if (form.hour in 6..11) form.hour + 12 else form.hour
+            else -> null
+        }
+        if (hour != null) return Clock(hour, form.minute, len + periodLen, sure = true, marked = true)
+        return Clock(form.hour, form.minute, len, sure = oclock == 1 || form.shape == TimeShape.Colon, marked = false)
+    }
+
     private fun times(i: Int): List<Cand> {
-        val out = mutableListOf<Cand>()
-        fun add(h: Int, m: Int, len: Int) = out.add(Cand(QuickTokenKind.Time, len, hour = h, minute = m))
-        val w = n(i)
-        val w1 = n(i + 1)
+        val lead = if (n(i) == "at") 1 else 0
+        val single = clock(i + lead)?.takeIf { lead == 1 || it.sure }
+        return listOfNotNull(
+            single?.let { Cand(QuickTokenKind.Time, lead + it.len, hour = it.hour, minute = it.minute) },
+            timeRange(i),
+        )
+    }
 
-        val lead = if (w == "at") 1 else 0
-        val t = timeForm(i + lead)
-        if (t != null) {
-            var hour = t.hour
-            var end = i + lead + t.len
-            var tagged = lead == 1 || t.shape != TimeShape.Bare
-            if (t.shape != TimeShape.AmPm) {
-                if (b(end) == "oclock") {
-                    end += 1
-                    tagged = true
-                }
-                val period = period(end)
-                if (period != null) {
-                    val (name, plen) = period
-                    val adjusted = when (name) {
-                        "morning" -> if (hour == 12) 0 else if (hour < 12) hour else null
-                        "afternoon", "evening" -> if (hour < 12) hour + 12 else hour
-                        else -> if (hour == 12) 0 else if (hour in 6..11) hour + 12 else hour
-                    }
-                    if (adjusted != null) {
-                        hour = adjusted
-                        end += plen
-                        tagged = true
-                    }
-                }
-            }
-            if (tagged) add(hour, t.minute, end - i)
-        }
+    private fun timeRange(i: Int): Cand? {
+        val open = n(i)
+        val named = open == "from" || open == "between"
+        val lead = if (named || open == "at") 1 else 0
+        val from = clock(i + lead) ?: return null
+        val joint = i + lead + from.len
+        if (!joins(open, joint)) return null
+        val to = clock(joint + 1) ?: return null
+        if (!from.sure && (lead == 0 || !to.sure)) return null
+        if (!to.sure && (!named || dates(joint + 1).isNotEmpty())) return null
+        return Cand(QuickTokenKind.Time, joint + 1 + to.len - i, hour = startHour(from, to), minute = from.minute)
+    }
 
-        if (w == "at") {
-            if (w1 == "noon") add(12, 0, 2)
-            if (w1 == "midnight") add(0, 0, 2)
-        }
-        if (w == "noon" || w == "midday") add(12, 0, 1)
-        if (w == "midnight") add(0, 0, 1)
-        return out
+    private fun startHour(from: Clock, to: Clock): Int {
+        if (from.marked || !to.marked || from.hour !in 1..12) return from.hour
+        val sameHalf = from.hour % 12 + if (to.hour >= 12) 12 else 0
+        val startsFirst = sameHalf * 60 + from.minute < to.hour * 60 + to.minute
+        return if (startsFirst) sameHalf else (sameHalf + 12) % 24
     }
 
     private fun repeats(i: Int): List<Cand> {
@@ -536,7 +559,7 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
             }
             val start = words[i].start
             val end = words[i + best.len - 1].end
-            placed.add(Placed(QuickToken(best.kind, start, end, key, text.substring(start, end)), best))
+            placed.add(Placed(QuickToken(best.kind, start, end, key, text.substring(start, end)), best, i))
             for (k in i until i + best.len) consumed[k] = best.kind
             if (best.range != null) ranged = true else filled.add(best.kind)
             i += best.len
@@ -544,10 +567,56 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
         return Scan(consumed, placed)
     }
 
+    private fun withLeadWords(scan: Scan): Scan {
+        val consumed = scan.consumed.copyOf()
+        val placed = scan.placed.toMutableList()
+        for (index in placed.indices.reversed()) {
+            val old = placed[index]
+            val at = leadStart(old, consumed)
+            if (at == old.at) continue
+            for (k in at until old.at) consumed[k] = old.cand.kind
+            val start = words[at].start
+            placed[index] = Placed(old.token.copy(start = start, text = text.substring(start, old.token.end)), old.cand, at)
+        }
+        return Scan(consumed, placed)
+    }
+
+    private fun leadStart(placed: Placed, consumed: Array<QuickTokenKind?>): Int {
+        val cand = placed.cand
+        if (cand.kind != QuickTokenKind.Due && cand.kind != QuickTokenKind.Time) return placed.at
+        fun word(i: Int): String = if (i >= 0 && consumed[i] == null && words[i].raw.last().isLetter()) n(i) else ""
+
+        var at = placed.at
+        if (n(at) in leadWords) return if (word(at - 1) in deadlineWords) at - 1 else at
+
+        val next = at + cand.len
+        val closes = next == words.size || consumed[next] != null || !words[next - 1].raw.last().isLetterOrDigit()
+        val article = cand.date != null && word(at - 1) == "the"
+        if (article) at -= 1
+        val lead = word(at - 1)
+        val counted = lead == "from" && word(at - 2) in countedUnits
+        val led = (lead in leadsOf(cand, article) && !counted) || (lead == "for" && (closes || at == 1))
+        if (led) at -= 1
+        if (word(at - 1) in deadlineWords) at -= 1
+        val opens = at == 0 && at < placed.at - 1
+        return if (article && !closes && !opens && lead !in firmLeads) placed.at else at
+    }
+
+    private fun leadsOf(cand: Cand, article: Boolean): Set<String> = when (cand.date?.shape) {
+        null, DateShape.Relative -> timeLeads
+        DateShape.Exact, DateShape.Weekday -> timeLeads + "on"
+        DateShape.Weekend -> timeLeads + if (article) setOf("on", "at", "over") else setOf("on", "at")
+        DateShape.MonthEnd -> timeLeads + "at"
+    }
+
+    private fun movedEnd(end: DateHit?, first: LocalDate): LocalDate =
+        if (end != null && end.comesWeekly) first.with(TemporalAdjusters.nextOrSame(end.day.dayOfWeek)) else first
+
     fun run(): QuickParse {
-        val scan = scan { ranges(it) + lastDays(it) }.takeIf { it.rangeFits }
+        val best = scan { ranges(it) + lastDays(it) }.takeIf { it.rangeFits }
             ?: scan(::lastDays).takeIf { it.rangeFits }
             ?: scan { emptyList() }
+        val scan = withLeadWords(best)
         val consumed = scan.consumed
         val placed = scan.placed.filter { it.cand.range == null }
         val range = scan.range?.cand?.range
@@ -577,21 +646,22 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
         if (rule != null) {
             val anchor = dueCand?.date?.day ?: listOfNotNull(range?.start, today).max()
             val lateDayOnly = timeCand == null && o.defaultTime == null && QuickDefaultTime.pastMidnight(o.now, o.zone)
-            for (day in QuickRepeatDays.firstDays(rule, anchor, 3)) {
-                val candidate = at(day)
-                val ahead = if (timeCand == null) {
-                    if (lateDayOnly) day.isAfter(today) else !day.isBefore(today)
-                } else {
-                    candidate.isAfter(o.now)
-                }
-                if (ahead) {
-                    dueAt = candidate
-                    break
-                }
+            fun ahead(day: LocalDate): Boolean = when {
+                timeCand != null -> at(day).isAfter(o.now)
+                lateDayOnly -> day.isAfter(today)
+                else -> !day.isBefore(today)
             }
-            val first = dueAt ?: at(anchor)
-            dueAt = first
-            repeat = keepMonthDay(rule, anchor, first.toLocalDate())
+            fun firstAhead(within: QuickRepeatRule): LocalDate? = QuickRepeatDays.firstDays(within, anchor, 3).firstOrNull(::ahead)
+
+            var kept: QuickRepeatRule = rule
+            var first = firstAhead(rule)
+            if (first == null && rule.end is QuickRepeatEnd.Until) {
+                first = firstAhead(rule.copy(end = QuickRepeatEnd.Never))
+                if (first != null) kept = rule.copy(end = QuickRepeatEnd.Until(movedEnd(scan.range?.cand?.date, first).toString()))
+            }
+            val start = first ?: anchor
+            dueAt = at(start)
+            repeat = keepMonthDay(kept, anchor, start)
         } else if (dueCand != null) {
             dueAt = at(dayOf(dueCand.date!!))
         } else if (timeCand != null) {
@@ -709,7 +779,12 @@ internal class QuickParser(private val text: String, private val o: QuickParseOp
         private val rangeDashes = setOf("-", "–", "—")
 
         private val lastDayKeywords = setOf("until", "till")
-        private val dueKeywords = setOf("due", "by", "deadline") + lastDayKeywords
+        private val deadlineWords = setOf("due", "deadline")
+        private val dueKeywords = deadlineWords + "by" + lastDayKeywords
+        private val firmLeads = lastDayKeywords + "by"
+        private val timeLeads = firmLeads + "from"
+        private val leadWords = timeLeads + deadlineWords + setOf("at", "on", "for", "between")
+        private val countedUnits = setOf("minute", "minutes", "hour", "hours", "day", "days", "week", "weeks", "month", "months")
 
         private val amountUnits = setOf(
             "%", "percent", "kg", "kgs", "kilo", "kilos", "g", "gm", "gms", "gram", "grams", "mg", "lb", "lbs", "oz",

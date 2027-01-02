@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudDownload
@@ -119,9 +118,9 @@ fun BackupTroubleCardContent(trouble: AutoBackupTrouble, onFix: () -> Unit, modi
         shape = MarkedShapes.medium,
         colors = CardDefaults.cardColors(containerColor = RemftTheme.colors.warning.container, contentColor = RemftTheme.colors.warning.onContainer),
     ) {
-        Row(Modifier.padding(horizontal = Space.x3, vertical = Space.x3), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.CloudOff, contentDescription = null, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(Space.x2))
+        Row(Modifier.padding(horizontal = Space.x4, vertical = Space.x3), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.CloudOff, contentDescription = null)
+            Spacer(Modifier.width(Space.x3))
             Text(
                 stringResource(
                     when (trouble) {

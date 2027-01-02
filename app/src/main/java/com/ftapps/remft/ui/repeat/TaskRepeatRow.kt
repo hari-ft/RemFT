@@ -19,6 +19,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -44,6 +45,7 @@ import com.ftapps.remft.ui.components.MarkedCard
 import com.ftapps.remft.ui.components.PreviewSurface
 import com.ftapps.remft.ui.components.RemftTextButton
 import com.ftapps.remft.ui.tasks.LocalTasksEnvironment
+import com.ftapps.remft.ui.tasks.isLargeFont
 import com.ftapps.remft.ui.tasks.rememberDateFormat
 import com.ftapps.remft.ui.tasks.successSwitchColors
 import com.ftapps.remft.ui.tasks.toInstant
@@ -52,6 +54,7 @@ import com.ftapps.remft.ui.theme.MarkedShapes
 import com.ftapps.remft.ui.theme.RemftTheme
 import com.ftapps.remft.ui.theme.Sizes
 import com.ftapps.remft.ui.theme.Space
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -74,7 +77,7 @@ object TaskRepeatActions {
         val zone = repository.zone
         val now = LocalDateTime.ofInstant(repository.now(), zone)
         val timing = RepeatTiming.of(task, now, zone)
-        val planned = if (timing.day == null) timing.firstDue(choice.rule, choice.time, now) else timing.startAt(choice.time, now)
+        val planned = if (timing.day == null) timing.firstDue(choice.rule, choice.time, now) else timing.countedStart(choice.rule, choice.time, now)
         val dueAt = task.dueAt?.takeIf { it.toLocal(zone).truncatedTo(ChronoUnit.MINUTES) == planned } ?: planned.toInstant(zone)
         val sameReminder = dueAt == task.dueAt && choice.remindMinutesBefore == timing.remindMinutesBefore
         val remindAt = if (sameReminder) task.remindAt else choice.remindMinutesBefore?.let { dueAt.minus(Duration.ofMinutes(it.toLong())) }
@@ -84,11 +87,17 @@ object TaskRepeatActions {
         return series.start(task.id, choice.rule, dueAt)
     }
 
-    suspend fun change(series: SeriesRepository, record: SeriesRecord, task: Task, choice: RepeatChoice): String? {
-        val change = RepeatTiming.of(record).changeFrom(record.rule, choice) ?: return task.id
+    suspend fun change(series: SeriesRepository, record: SeriesRecord, task: Task, choice: RepeatChoice, shown: ShownRepeat = ShownRepeat(record.rule)): String? {
+        val change = RepeatTiming.of(record).changeFrom(shown, choice) ?: return task.id
         series.updateSchedule(record.id, change.rule, change.time, change.remindMinutesBefore)
         return series.occurrenceInPlaceOf(record.id, task.id, task.occurrenceDate)
     }
+}
+
+private data class Counting(val seriesId: String, val timesLeft: Int?)
+
+private fun rethrowCancelled(error: Throwable) {
+    if (error is CancellationException) throw error
 }
 
 @Composable
@@ -105,6 +114,10 @@ fun TaskRepeatRow(task: Task, follow: (suspend () -> String?) -> Unit, modifier:
     val flow = remember(seriesId) { seriesId?.let { series.watch(it) } ?: flowOf(null) }
     val record: SeriesRecord? by flow.collectAsStateWithLifecycle(null)
     val rule = record?.let { runCatching { it.rule }.getOrNull() }
+    val counting by produceState<Counting?>(null, record, task) {
+        value = record?.let { Counting(it.id, runCatching { series.timesLeft(it.id) }.onFailure(::rethrowCancelled).getOrNull()) }
+    }
+    val timesLeft = counting?.takeIf { it.seriesId == record?.id }?.timesLeft
     var editing by rememberSaveable { mutableStateOf(false) }
     var stopping by rememberSaveable { mutableStateOf(false) }
     val tooDense = stringResource(R.string.repeat_tooDense)
@@ -117,7 +130,7 @@ fun TaskRepeatRow(task: Task, follow: (suspend () -> String?) -> Unit, modifier:
     val current = record
     RepeatSwitchRow(
         on = on,
-        summary = if (current != null && rule != null) sentence.sentence(rule, format, current.anchorDay) else null,
+        summary = if (current != null && rule != null) sentence.sentence(rule, format, current.anchorDay, timesLeft) else null,
         onToggle = { wanted -> if (wanted) editing = true else stopping = true },
         onChange = { editing = true },
         switchTag = "repeat-switch",
@@ -125,15 +138,17 @@ fun TaskRepeatRow(task: Task, follow: (suspend () -> String?) -> Unit, modifier:
         changeTag = "repeat-change",
         modifier = modifier.testTag("repeat-row"),
     )
-    if (editing && (seriesId == null || current != null)) {
+    if (editing && (seriesId == null || (current != null && counting?.seriesId == current.id))) {
         val now = remember { LocalDateTime.ofInstant(repository.now(), zone) }
+        val shown = remember { rule?.let { ShownRepeat.of(it, timesLeft) } }
         val timing = remember { if (current != null) RepeatTiming.of(current) else RepeatTiming.of(task, now, zone) }
         RepeatEditorSheet(
             timing = timing,
-            initial = rule,
+            initial = shown?.rule,
             format = format,
             now = now,
             previewFrom = if (current != null) TaskRepeatActions.anchorFor(task, now, zone).toLocalDate() else null,
+            countFrom = now.toLocalDate(),
             onDismiss = { editing = false },
             onTurnOff = if (current != null) {
                 {
@@ -154,7 +169,7 @@ fun TaskRepeatRow(task: Task, follow: (suspend () -> String?) -> Unit, modifier:
                 } else {
                     follow {
                         runCatching {
-                            withContext(NonCancellable) { TaskRepeatActions.change(series, current, task, choice) }
+                            withContext(NonCancellable) { TaskRepeatActions.change(series, current, task, choice, shown ?: ShownRepeat(current.rule)) }
                         }.onFailure(report).getOrDefault(task.id)
                     }
                 }
@@ -195,9 +210,13 @@ fun RepeatSwitchRow(
         ListItem(
             headlineContent = { Text(stringResource(R.string.repeat_switchTitle), style = MaterialTheme.typography.titleMedium) },
             supportingContent = { Text(stringResource(R.string.repeat_switchSubtitle), color = scheme.onSurfaceVariant) },
-            leadingContent = {
-                Box(Modifier.size(Sizes.avatar + 4.dp).testTag("$switchTag-icon"), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.Repeat, contentDescription = null, tint = if (on) repeat.color else scheme.onSurfaceVariant)
+            leadingContent = if (isLargeFont()) {
+                null
+            } else {
+                {
+                    Box(Modifier.size(Sizes.avatar + 4.dp).testTag("$switchTag-icon"), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.Repeat, contentDescription = null, tint = if (on) repeat.color else scheme.onSurfaceVariant)
+                    }
                 }
             },
             trailingContent = {

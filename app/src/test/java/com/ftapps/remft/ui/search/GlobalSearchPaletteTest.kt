@@ -104,6 +104,17 @@ class GlobalSearchPaletteTest {
     }
 
     @Test
+    fun oneMatchIsCountedAsOneResult() {
+        val id = create(TaskDraft(title = "Renew passport"))
+        showShell()
+        compose.onNodeWithTag("global-search-button").performClick()
+        waitFor { compose.onAllNodesWithTagCount("global-search-fullscreen") == 1 }
+        compose.onNodeWithTag("global-search-field").performTextInput("passport")
+        waitFor { compose.onAllNodesWithTagCount("global-search-task-$id") == 1 }
+        assertEquals(1, compose.onAllNodesWithTextCount("1 result"))
+    }
+
+    @Test
     fun phoneButtonOpensFullScreenPaletteWithGroupedResultsAndOpensATask() {
         val id = create(TaskDraft(title = "Renew passport"))
         search.note("n1", "Trip plan", "Pack the passport and the tickets")

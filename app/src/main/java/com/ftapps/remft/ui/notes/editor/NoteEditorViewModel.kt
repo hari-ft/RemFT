@@ -450,7 +450,13 @@ class NoteEditorViewModel @Inject constructor(
         closeWhenSaved = false
         viewModelScope.launch {
             conflict = false
-            externalMessage = if (external.saveCopy(target, source.text)) ExternalMessage.CopySaved else ExternalMessage.SaveFailed
+            val text = source.text
+            if (!external.saveCopy(target, text)) {
+                externalMessage = ExternalMessage.SaveFailed
+                return@launch
+            }
+            externalMessage = ExternalMessage.CopySaved
+            if (external.session.value?.writable == false) onDocumentStored(text)
         }
     }
 

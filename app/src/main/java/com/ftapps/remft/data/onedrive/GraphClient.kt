@@ -3,11 +3,13 @@ package com.ftapps.remft.data.onedrive
 import com.ftapps.remft.data.backup.AndroidBackupLog
 import com.ftapps.remft.domain.backup.BackupLog
 import com.ftapps.remft.domain.backup.BackupNames
+import com.ftapps.remft.domain.backup.FileOps
 import com.ftapps.remft.domain.backup.JsonText
 import com.ftapps.remft.domain.backup.auto.StoredBackup
 import com.ftapps.remft.domain.backup.mirror.MirrorPaths
 import com.ftapps.remft.domain.backup.mirror.RemoteItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -31,6 +33,7 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.io.RandomAccessFile
 import java.time.Duration
 
@@ -84,7 +87,10 @@ class GraphClient(
     private val maxAttempts: Int = 5,
     private val sleeper: suspend (Duration) -> Unit = { delay(it.toMillis()) },
     private val log: BackupLog = AndroidBackupLog,
+    private val openTarget: (File, Boolean) -> FileOutputStream = { file, append -> FileOutputStream(file, append) },
 ) : BackupDestination, MirrorRemote {
+    private class SaveFailed(val error: IOException) : Exception(error)
+
     private val base = baseUrl.trimEnd('/')
     private val noRedirects: OkHttpClient = http.newBuilder().followRedirects(false).followSslRedirects(false).build()
 
@@ -304,6 +310,7 @@ class GraphClient(
         flatName: String?,
         onProgress: ((Long) -> Unit)?,
     ): RemoteHit? = guard {
+        checkRoom(size, to)
         if (!itemId.isNullOrEmpty() && fetchContent(byId(itemId, "/content"), to, onProgress)) return@guard RemoteHit(itemId, path)
         if (path != null && MirrorPaths.isMirrorPath(path) && fetchContent(item(path, "content"), to, onProgress)) return@guard RemoteHit(null, path)
         if (path == null || !MirrorPaths.isMirrorPath(path) || MirrorPaths.isReviewPath(path)) return@guard null
@@ -334,12 +341,58 @@ class GraphClient(
             return true
         }
         ensureOk(res)
-        withContext(Dispatchers.IO) {
-            to.parentFile?.mkdirs()
-            to.writeBytes(res.body)
+        try {
+            withContext(Dispatchers.IO) {
+                to.parentFile?.mkdirs()
+                openTarget(to, false).use { it.write(res.body) }
+            }
+        } catch (e: IOException) {
+            throw notSaved(to, e)
         }
         onProgress?.invoke(res.body.size.toLong())
         return true
+    }
+
+    private suspend fun checkRoom(size: Long?, to: File) {
+        if (size == null) return
+        val fits = withContext(Dispatchers.IO) {
+            to.parentFile?.mkdirs()
+            val room = to.parentFile?.usableSpace ?: 0L
+            room <= 0L || size - to.length() <= room
+        }
+        if (!fits) throw notSaved(to, IOException("No space left for $size bytes"))
+    }
+
+    private suspend fun notSaved(to: File, error: IOException): OneDriveException {
+        withContext(NonCancellable + Dispatchers.IO) { runCatching { FileOps.deleteFileIfExists(to) } }
+        val code = OneDriveErrors.codeOf(error, OneDriveErrors.PHONE_WRITE)
+        log.warn("autobackup.onedrive_save_failed", error, mapOf("code" to code))
+        return OneDriveException(code)
+    }
+
+    private inline fun <T> saving(block: () -> T): T = try {
+        block()
+    } catch (e: IOException) {
+        throw SaveFailed(e)
+    }
+
+    private fun receive(input: InputStream, to: File, append: Boolean, have: Long, onProgress: ((Long) -> Unit)?) {
+        val target = saving {
+            to.parentFile?.mkdirs()
+            openTarget(to, append)
+        }
+        target.use { out ->
+            var received = have
+            val buffer = ByteArray(BUFFER)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                saving { out.write(buffer, 0, read) }
+                received += read
+                onProgress?.invoke(received)
+            }
+            saving { out.fd.sync() }
+        }
     }
 
     private suspend fun fetchTo(url: HttpUrl, to: File, onProgress: ((Long) -> Unit)?) {
@@ -352,21 +405,8 @@ class GraphClient(
                     noRedirects.newCall(request).execute().use { response ->
                         val code = response.code
                         if (code != 200 && code != 206) return@use code
-                        to.parentFile?.mkdirs()
                         val append = code == 206
-                        var received = if (append) have else 0L
-                        FileOutputStream(to, append).use { out ->
-                            val input = response.body.byteStream()
-                            val buffer = ByteArray(BUFFER)
-                            while (true) {
-                                val read = input.read(buffer)
-                                if (read < 0) break
-                                out.write(buffer, 0, read)
-                                received += read
-                                onProgress?.invoke(received)
-                            }
-                            out.fd.sync()
-                        }
+                        receive(response.body.byteStream(), to, append, if (append) have else 0L, onProgress)
                         0
                     }
                 }
@@ -374,6 +414,8 @@ class GraphClient(
                 if (outcome == 416 && have > 0) return
                 if (!transient(outcome) || ++attempt >= maxAttempts) throw OneDriveException(OneDriveErrors.ERROR)
                 sleeper(OneDriveAuth.backoff(attempt, null))
+            } catch (e: SaveFailed) {
+                throw notSaved(to, e.error)
             } catch (e: IOException) {
                 if (e is FileNotFoundException || ++attempt >= maxAttempts) throw e
                 sleeper(OneDriveAuth.backoff(attempt, null))

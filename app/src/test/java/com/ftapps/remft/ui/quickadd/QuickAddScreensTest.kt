@@ -3,21 +3,31 @@ package com.ftapps.remft.ui.quickadd
 import android.os.Looper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.ftapps.remft.data.repeat.SeriesRepository
+import com.ftapps.remft.data.tasks.TasksRepository
+import com.ftapps.remft.testing.HookedDatabase
 import com.ftapps.remft.testing.TestTasks
 import com.ftapps.remft.ui.tasks.HomeRequest
 import com.ftapps.remft.ui.tasks.HomeTasksScreen
 import com.ftapps.remft.ui.tasks.InboxTasksScreen
 import com.ftapps.remft.ui.tasks.LocalTasksEnvironment
+import com.ftapps.remft.ui.tasks.TasksEnvironment
 import com.ftapps.remft.ui.tasks.onAllNodesWithTagCount
 import com.ftapps.remft.ui.tasks.onAllNodesWithTextCount
 import com.ftapps.remft.ui.theme.RemftTheme
@@ -30,6 +40,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 import java.time.LocalDate
 
 @RunWith(AndroidJUnit4::class)
@@ -45,12 +56,31 @@ class QuickAddScreensTest {
         tasks.close()
     }
 
-    private fun show(content: @Composable () -> Unit = { HomeTasksScreen(bottomPadding = 0.dp, onOpenSettings = {}, onOpenTask = {}) }) {
+    private fun show(
+        env: TasksEnvironment = tasks.environment,
+        fontScale: Float = 1f,
+        content: @Composable () -> Unit = { HomeTasksScreen(bottomPadding = 0.dp, onOpenSettings = {}, onOpenTask = {}) },
+    ) {
         compose.setContent {
             RemftTheme {
-                CompositionLocalProvider(LocalTasksEnvironment provides tasks.environment) { content() }
+                CompositionLocalProvider(
+                    LocalTasksEnvironment provides env,
+                    LocalDensity provides Density(LocalDensity.current.density, fontScale),
+                ) { content() }
             }
         }
+    }
+
+    private fun assertHelpStaysBesideTheChips(fontScale: Float) {
+        show(fontScale = fontScale)
+        compose.onNodeWithTag("home-quick-add").performTextInput("water plants every day 9am until 25 nov p1")
+        waitFor { compose.onAllNodesWithTagCount("home-quick-add-token-repeat") == 1 }
+        val chip = compose.onNodeWithTag("home-quick-add-token-repeat").getBoundsInRoot()
+        val help = compose.onNodeWithTag("home-quick-add-help-inline").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).getBoundsInRoot()
+        assertTrue("$help is not beside $chip", help.left >= chip.right && help.top < chip.bottom && help.bottom > chip.top)
+        assertEquals(1, compose.onAllNodesWithTagCount("home-quick-add-token-priority"))
+        compose.onNodeWithTag("home-quick-add-help-inline").performClick()
+        waitFor { compose.onAllNodesWithTagCount("quick-add-help-sheet") == 1 }
     }
 
     private fun waitFor(condition: () -> Boolean) = compose.waitUntil(10_000) {
@@ -218,8 +248,59 @@ class QuickAddScreensTest {
     }
 
     @Test
+    fun helpStaysBesideTheChips() = assertHelpStaysBesideTheChips(fontScale = 1f)
+
+    @Test
+    fun helpStaysBesideTheChipsAtTheLargestFont() = assertHelpStaysBesideTheChips(fontScale = 2f)
+
+    @Test
+    fun aPickedDeadlineSurvivesRecreation() {
+        val tester = StateRestorationTester(compose)
+        tester.setContent {
+            RemftTheme {
+                CompositionLocalProvider(LocalTasksEnvironment provides tasks.environment) {
+                    HomeTasksScreen(bottomPadding = 0.dp, onOpenSettings = {}, onOpenTask = {})
+                }
+            }
+        }
+        compose.onNodeWithTag("home-quick-add").performTextInput("Buy milk")
+        compose.onNodeWithTag("home-quick-add").performImeAction()
+        waitFor { compose.onAllNodesWithTagCount("quick-add-deadline-dialog") == 1 }
+        compose.onNodeWithTag("quick-add-deadline-date").performClick()
+        compose.onNodeWithTag("date-picker-ok").performClick()
+        waitFor { compose.onAllNodesWithTagCount("quick-add-deadline-clear") == 1 }
+        tester.emulateSavedInstanceStateRestore()
+        waitFor { compose.onAllNodesWithTagCount("quick-add-deadline-dialog") == 1 }
+        assertEquals(1, compose.onAllNodesWithTagCount("quick-add-deadline-clear"))
+        compose.onNodeWithTag("quick-add-deadline-set").performClick()
+        val row = onlyTask()
+        assertEquals("Buy milk", row["title"])
+        assertEquals("2026-11-20T05:30:00.000Z", row["due_at"])
+    }
+
+    @Test
+    fun aFailedAddPutsTheTextBackInTheField() {
+        var broken = false
+        val series = SeriesRepository(HookedDatabase(tasks.holder) { if (broken) throw IllegalStateException("series unreadable") }, tasks.clock, tasks.scope)
+        val repository = TasksRepository(tasks.holder, tasks.identity, tasks.settings, tasks.clock, tasks.attachments, series)
+        show(TasksEnvironment(repository, tasks.settings, tasks.pendingDeletes, series = series))
+        compose.onNodeWithTag("home-quick-add").performTextInput("water plants every day 11am")
+        waitFor { compose.onAllNodesWithTagCount("home-quick-add-token-repeat") == 1 }
+        broken = true
+        compose.onNodeWithTag("home-quick-add").performImeAction()
+        waitFor { ShadowToast.shownToastCount() == 1 }
+        waitFor { compose.onAllNodesWithTagCount("home-quick-add-token-repeat") == 1 }
+        compose.onNodeWithTag("home-quick-add").assertTextContains("water plants every day 11am")
+        assertTrue(tasks.query("SELECT id FROM tasks").isEmpty())
+        broken = false
+        compose.onNodeWithTag("home-quick-add").performImeAction()
+        waitFor { tasks.query("SELECT id FROM tasks").size > 1 }
+        assertEquals(0, compose.onAllNodesWithTagCount("home-quick-add-token-repeat"))
+    }
+
+    @Test
     fun aDismissedChipStaysDismissedAfterRecreation() {
-        val tester = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
+        val tester = StateRestorationTester(compose)
         tester.setContent {
             RemftTheme {
                 CompositionLocalProvider(LocalTasksEnvironment provides tasks.environment) {

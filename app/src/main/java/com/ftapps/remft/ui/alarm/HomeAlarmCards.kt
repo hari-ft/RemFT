@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.outlined.NotificationsNone
-import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.tooling.preview.Preview
@@ -23,7 +22,7 @@ import com.ftapps.remft.ui.theme.MarkedShapes
 import com.ftapps.remft.ui.theme.RemftTheme
 import java.time.Duration
 import java.time.Instant
-import kotlinx.coroutines.delay
+import java.time.temporal.ChronoUnit
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -134,7 +133,7 @@ object UrgentLookAhead {
     }
 
     fun hoursAndMinutes(now: Instant, at: Instant): Pair<Long, Long> {
-        val minutes = maxOf(1L, (Duration.between(now, at).seconds + 59) / 60)
+        val minutes = maxOf(1L, ChronoUnit.MINUTES.between(now.truncatedTo(ChronoUnit.MINUTES), at.truncatedTo(ChronoUnit.MINUTES)))
         return minutes / 60 to minutes % 60
     }
 }
@@ -160,19 +159,13 @@ fun HomeAlarmWarnings(modifier: Modifier = Modifier, hiddenTasks: Set<String> = 
 fun HomeUrgentAlarm(onOpenTask: (String) -> Unit = {}, hiddenTasks: Set<String> = emptySet()) {
     val env = LocalAlarmEnvironment.current ?: return
     val ring by env.ring.state.collectAsStateWithLifecycle()
-    val now by produceState(env.clock.instant(), env) {
-        while (true) {
-            value = env.clock.instant()
-            delay(UPCOMING_REFRESH_MS)
-        }
-    }
+    val ticks = remember(env) { env.tasks.minuteTicks() }
+    val now by ticks.collectAsStateWithLifecycle(remember(env) { env.clock.instant() })
     val upcoming = remember(ring.feed, ring.profile, ring.held, now, hiddenTasks) {
         UrgentLookAhead.next(withoutTasks(ring.feed, hiddenTasks), now, ring.profile, held = ring.held)
     }
     if (upcoming != null) UpcomingUrgentCard(env, upcoming, now, onOpenTask)
 }
-
-private const val UPCOMING_REFRESH_MS = 30_000L
 
 fun withoutTasks(alarms: List<AlarmInput>, hiddenTasks: Set<String>): List<AlarmInput> =
     if (hiddenTasks.isEmpty()) alarms else alarms.filterNot { it.taskId in hiddenTasks }

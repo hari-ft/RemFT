@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.ftapps.remft.R
+import com.ftapps.remft.domain.repeat.EndType
 import com.ftapps.remft.domain.repeat.Recurrence
 import com.ftapps.remft.domain.repeat.RepeatDays
 import com.ftapps.remft.domain.repeat.RepeatEditor
@@ -70,6 +71,7 @@ fun RepeatEditorSheet(
     onDismiss: () -> Unit,
     onSave: (RepeatChoice) -> Unit,
     previewFrom: LocalDate? = null,
+    countFrom: LocalDate? = null,
     onTurnOff: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -79,7 +81,7 @@ fun RepeatEditorSheet(
         sheetState = sheetState,
         modifier = Modifier.testTag("repeat-sheet"),
     ) {
-        RepeatEditorContent(timing, initial, format, now, onDismiss, onSave, previewFrom, onTurnOff, form)
+        RepeatEditorContent(timing, initial, format, now, onDismiss, onSave, previewFrom, countFrom, onTurnOff, form)
     }
 }
 
@@ -96,6 +98,7 @@ fun RepeatEditorContent(
     onCancel: () -> Unit,
     onSave: (RepeatChoice) -> Unit,
     previewFrom: LocalDate? = null,
+    countFrom: LocalDate? = null,
     onTurnOff: (() -> Unit)? = null,
     form: RepeatForm = rememberRepeatForm(timing, initial, now),
 ) {
@@ -103,7 +106,9 @@ fun RepeatEditorContent(
     var editor by form::editor
     val sentence = rememberRepeatSentence()
     val numberErrors = remember(timing, initial) { NumberFieldErrors() }
-    val valid = remember(editor, previewFrom) { editor.isValid(previewFrom) } && !numberErrors.any
+    val shown = remember(editor, countFrom) { if (countFrom == null) editor else editor.countedFrom(countFrom) }
+    val shownFrom = previewFrom.takeUnless { countFrom != null && editor.endType == EndType.Count }
+    val valid = remember(shown, shownFrom) { shown.isValid(shownFrom) } && !numberErrors.any
     CompositionLocalProvider(LocalNumberFieldErrors provides numberErrors) {
         Column(Modifier.fillMaxWidth().imePadding()) {
             Column(
@@ -122,12 +127,12 @@ fun RepeatEditorContent(
                 SummaryCard(
                     sentence = sentence.sentence(editor.rule, format, if (editor.isAfter) null else RepeatDays.key(editor.anchor)),
                     rings = ringsText(RepeatTiming.ringTimes(form.time, form.remindBefore, timing.isUrgent), format),
-                    next = nextTexts(editor, format, today, previewFrom),
+                    next = nextTexts(shown, format, today, shownFrom),
                 )
                 Spacer(Modifier.height(Space.x3))
                 EveryFields(editor) { editor = it }
                 Spacer(Modifier.height(Space.x4))
-                RepeatRows(form, timing, sentence, format, today) {
+                RepeatRows(form, timing, sentence, format, today, countsFromToday = countFrom != null && countFrom > editor.anchor) {
                     form.time = it
                     editor = editor.copy(anchor = timing.startAt(it, now).toLocalDate())
                 }

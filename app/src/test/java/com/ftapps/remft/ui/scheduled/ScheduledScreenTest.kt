@@ -181,6 +181,19 @@ class ScheduledScreenTest {
     }
 
     @Test
+    fun undoPutsBackTheStatusTheTaskHadBefore() {
+        insert("01JA0000000000000000000001", "Call the plumber", "2026-11-20T12:00", status = "in_progress")
+        show()
+        waitFor { compose.onAllNodesWithTagCount("sched-check-01JA0000000000000000000001") == 1 }
+        compose.onNodeWithTag("sched-check-01JA0000000000000000000001").performClick()
+        waitFor { column("01JA0000000000000000000001", "status") == "completed" }
+        waitFor { compose.onAllNodesWithTextCount("Undo") == 1 }
+        compose.onNodeWithText("Undo").performClick()
+        waitFor { column("01JA0000000000000000000001", "status") != "completed" }
+        assertEquals("in_progress", column("01JA0000000000000000000001", "status"))
+    }
+
+    @Test
     fun atDoubleFontNoRowTextIsCutOff() {
         insert("01JA0000000000000000000001", "Pay the electricity bill before the office closes", "2026-11-19T18:00", urgent = true, priority = "high")
         insert("01JA0000000000000000000002", "Book train tickets", "2026-11-24T09:00", priority = "low")

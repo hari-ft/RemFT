@@ -6,5 +6,6 @@
     <string name="notes_pinnedEmptyBody">Tap the star on a note to pin it here.</string>
     <string name="notes_full">That doesn’t fit. One note holds up to 1.5 MB of text.</string>
     <string name="notes_saveAsNoteFailed">Couldn’t save it as a note</string>
+    <string name="notes_readOnlyKeep">Keep your changes as a note, or save a copy.</string>
     <string name="notes_tooBigForNote">Too big for a note. One note holds up to 1.5 MB of text.</string>
 </resources>
